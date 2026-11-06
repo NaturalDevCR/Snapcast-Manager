@@ -30,7 +30,39 @@ test('directiveValues ignores comments and tolerates spaces around =', () => {
 
 test('directiveValues joins backslash continuation lines', () => {
   const unit = '[Service]\nExecStart=/bin/a \\\n  --flag\n';
-  assert.deepEqual(directiveValues(unit, 'ExecStart'), ['/bin/a    --flag']);
+  assert.deepEqual(directiveValues(unit, 'ExecStart'), ['/bin/a  --flag']);
+});
+
+// Each input is parsed the way systemd parses it: User=root is a real directive.
+test('directiveValues sees User after lines systemd does not continue', () => {
+  const cases: [string, string][] = [
+    ['comment with backslash does not continue', '# c \\\nUser=root\n'],
+    ['semicolon comment with backslash does not continue', '; c \\\nUser=root\n'],
+    ['escaped backslash does not continue', 'Description=c \\\\\nUser=root\n'],
+    ['lone CR ends the line', 'Description=f\rUser=root\n'],
+    ['NUL ends the line', 'Description=g\0User=root\n'],
+    ['space after backslash does not continue', 'Description=j \\ \nUser=root\n'],
+    ['empty line ends a continuation', 'Description=l \\\n\nUser=root\n'],
+  ];
+  for (const [name, content] of cases) {
+    assert.deepEqual(directiveValues(content, 'User'), ['root'], name);
+  }
+});
+
+test('directiveValues keeps User inside a continuation that a comment does not end', () => {
+  const unit = 'Description=b \\\n# inner\nUser=root\n';
+  assert.deepEqual(directiveValues(unit, 'User'), []);
+});
+
+test('directiveValues treats a CRLF continuation as a continuation', () => {
+  const unit = 'Description=i \\\r\nUser=root\n';
+  assert.deepEqual(directiveValues(unit, 'User'), []);
+});
+
+test('a comment with a trailing backslash cannot hide a User change', () => {
+  const base = BASELINE.replace('User=snapaudio\n', '');
+  const edited = `${base}# c \\\nUser=root\n`;
+  assert.throws(() => assertProtectedDirectivesUnchanged(edited, base), /User/);
 });
 
 test('unprotected changes are allowed', () => {

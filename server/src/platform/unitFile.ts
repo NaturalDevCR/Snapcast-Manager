@@ -16,13 +16,34 @@ interface UnitDirective {
   value: string;
 }
 
+// Mirrors systemd's config parser so nothing it would apply can be hidden from
+// this check. Comments are dropped before continuation handling, so a comment
+// never continues and never ends a continuation. An even run of trailing
+// backslashes is escaped, not a continuation. CR, LF and NUL all end a line.
+function logicalLines(content: string): string[] {
+  const lines: string[] = [];
+  let continuation: string | null = null;
+  for (const raw of content.split(/\r\n|\n\r|[\n\r\0]/)) {
+    const line = raw.trimStart();
+    if (line.startsWith('#') || line.startsWith(';')) continue;
+    const joined: string = (continuation ?? '') + line;
+    const trailingBackslashes = joined.match(/\\*$/)![0].length;
+    if (trailingBackslashes % 2 === 1) {
+      continuation = joined.slice(0, -1) + ' ';
+    } else {
+      lines.push(joined);
+      continuation = null;
+    }
+  }
+  if (continuation !== null) lines.push(continuation);
+  return lines;
+}
+
 function parseUnitDirectives(content: string): UnitDirective[] {
   const directives: UnitDirective[] = [];
-  // systemd joins a trailing backslash with the next line, replacing it with a space.
-  const lines = content.replace(/\\\r?\n/g, ' ').split(/\r?\n/);
-  for (const raw of lines) {
+  for (const raw of logicalLines(content)) {
     const line = raw.trim();
-    if (line === '' || line.startsWith('#') || line.startsWith(';') || line.startsWith('[')) continue;
+    if (line === '' || line.startsWith('[')) continue;
     const match = line.match(/^([A-Za-z][A-Za-z0-9-]*)\s*=\s*(.*)$/);
     if (match) directives.push({ key: match[1]!, value: match[2]! });
   }
