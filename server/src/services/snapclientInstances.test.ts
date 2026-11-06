@@ -392,6 +392,28 @@ test('createInstance() writes the env and service files via installPrivilegedFil
   }
 });
 
+test('snapclient instance units run as snapaudio', async () => {
+  const calls: Call[] = [];
+  const restore = stubAllPlatformCalls(calls);
+  try {
+    const instance = await snapclientInstanceService.createInstance({
+      name: uniqueName('unprivileged-client'),
+      host: '127.0.0.1',
+      port: 1704,
+      soundcard: 'hw:CARD=PCH,DEV=0',
+    });
+
+    const svcCall = calls.find(
+      c => c.kind === 'files.installPrivilegedFile'
+        && c.args[0] === `/etc/systemd/system/snapclient-manager-${instance.id}.service`,
+    );
+    assert.match(svcCall!.args[1], /^User=snapaudio$/m);
+    assert.match(svcCall!.args[1], /^Group=audio$/m);
+  } finally {
+    restore();
+  }
+});
+
 test('deleteInstance() removes both files via run("rm", argv) -- never a shell string', async () => {
   const instance = await createTestInstance();
   const calls: Call[] = [];

@@ -23,6 +23,7 @@
 
 import { randomUUID } from 'crypto';
 import db from '../database';
+import { UNPRIVILEGED_GROUP, UNPRIVILEGED_USER } from '../platform/unitFile';
 import { run, needsSudo, ExecError } from '../platform/exec';
 import {
   control as systemdControl,
@@ -175,6 +176,8 @@ Wants=network-online.target
 
 [Service]
 Type=simple
+User=${UNPRIVILEGED_USER}
+Group=${UNPRIVILEGED_GROUP}
 EnvironmentFile=${envFileName(instance.id)}
 RuntimeDirectory=snapclient-manager/${instance.id}
 RuntimeDirectoryPreserve=yes
@@ -199,6 +202,8 @@ Wants=network-online.target
 
 [Service]
 Type=simple
+User=${UNPRIVILEGED_USER}
+Group=${UNPRIVILEGED_GROUP}
 EnvironmentFile=${envFileName(instance.id)}
 ExecStart=/usr/bin/snapclient $SNAPCLIENT_OPTS
 Restart=on-failure
