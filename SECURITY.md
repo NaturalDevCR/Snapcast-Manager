@@ -43,7 +43,7 @@ interactively. It is a member of the `audio` group only because the ALSA/FIFO
 paths this app manages (`/run/snapcast-manager`'s FIFOs, `alsactl store`)
 already expect group-`audio` access.
 
-### What `snapmanager` can and cannot do
+### What `snapmanager` can do
 
 **Directly (no elevation, plain filesystem access), because the installer
 `chown`s these paths to `snapmanager:snapmanager`:**
@@ -181,10 +181,10 @@ See `.superpowers/sdd/task-65-report.md` for the full account.
 `ProtectSystem=strict` makes the ENTIRE filesystem read-only to this
 process except `/dev`, `/proc`, `/sys`, and the paths explicitly listed in
 `ReadWritePaths=`. This applies at the mount-namespace level, so it also
-constrains child processes spawned via `sudo` (a compromised process
-cannot write outside this list even by invoking one of its granted `sudo`
-tools) -- this is the SECOND, independent containment layer beyond `sudo`
-scoping itself.
+binds child processes spawned via `sudo`. It limits accidental writes and
+some exploit paths. It is not a containment layer: `/etc`, `/var`, `/usr` and `/run` are writable, and a
+unit started through systemd runs outside this namespace, as "Root equivalence"
+explains.
 
 ### Package-management is intentionally NOT narrowly restricted -- read this carefully
 
@@ -280,10 +280,11 @@ NOT narrowly restricted" section above already establishes that
 (so a real dpkg postinst script already runs arbitrary root code today,
 regardless of this mount-namespace boundary), widening `ReadWritePaths=` to
 `/etc`, `/var`, `/usr`, and `/run` wholesale is the honest acknowledgment of
-that SAME existing trade-off, not a new one: `ProtectSystem=strict`'s real
-containment value against a compromised `snapmanager` process invoking one
-of ITS OWN granted `sudo` tools directly (`cp`, `chmod`, `rm`, `mkdir`, ...)
-outside these four directories is unaffected -- what changes is that a REAL
+that SAME existing trade-off, not a new one: `ProtectSystem=strict` still
+keeps writes away from `/boot`, `/root` and `/home` for this process and its
+direct children, but it does not contain a compromised `snapmanager` process,
+because `cp` and `chmod` into `/etc` already reach root. What changes is that
+a REAL
 `apt-get install`/`dpkg` invocation (already fully trusted with root via
 sudoers) can now actually write where its own packages, and their postinst
 scripts, need to write. `/boot`, `/root`, `/home`, and the API filesystems
