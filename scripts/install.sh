@@ -102,6 +102,8 @@ UNIT_FILE="/etc/systemd/system/${SERVICE_NAME}.service"
 SNAPMANAGER_USER="snapmanager"
 DEFAULT_PORT=3000
 DEFAULT_MODE="both"
+# Unprivileged account for generated radio and snapclient units.
+SNAPAUDIO_USER="snapaudio"
 AUTO_CONFIRM=false
 # In an unpacked release until its installer finishes the second half.
 INCOMPLETE_MARKER=".update-incomplete"
@@ -687,7 +689,7 @@ uninstall_snapmanager() {
             ui_ok "Application removed"
         fi
 
-        ui_note "The '$SNAPMANAGER_USER' system user was left in place. Remove it with 'userdel $SNAPMANAGER_USER' if you want."
+        ui_note "The '$SNAPMANAGER_USER' and '$SNAPAUDIO_USER' system users were left in place. Remove them with 'userdel $SNAPMANAGER_USER' and 'userdel $SNAPAUDIO_USER' if you want."
         echo ""
         ui_ok "Snapcast Manager has been uninstalled."
         exit 0
@@ -1496,6 +1498,20 @@ if [ "$INSTALL_SERVICE" = true ]; then
         ui_ok "User '$SNAPMANAGER_USER' exists"
         # Idempotent top-up: harmless if already a member.
         $SUDO usermod -aG audio "$SNAPMANAGER_USER" 2>/dev/null || true
+    fi
+
+    # --- 6a-1. Unprivileged account for generated audio units. Must exist before
+    # the app restarts, because its startup migration points units at it. ---
+    if ! id -u "$SNAPAUDIO_USER" >/dev/null 2>&1; then
+        echo "Creating unprivileged system user '$SNAPAUDIO_USER' for radio and snapclient units..."
+        if ! $SUDO useradd --system --no-create-home --shell /usr/sbin/nologin --gid audio "$SNAPAUDIO_USER"; then
+            echo -e "${RED}[!] Failed to create the '$SNAPAUDIO_USER' user.${NC}"
+            echo "Aborting BEFORE touching the systemd unit or restarting the service."
+            exit 1
+        fi
+        echo -e "${GREEN}[OK] User '$SNAPAUDIO_USER' created.${NC}"
+    else
+        echo -e "${GREEN}[OK] User '$SNAPAUDIO_USER' already exists.${NC}"
     fi
 
     # --- 6b. Ownership. Only the recursive chown of the (potentially large,
