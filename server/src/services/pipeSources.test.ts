@@ -52,7 +52,7 @@ const tmpDbPath = path.join(os.tmpdir(), `pipesources-test-${process.pid}-${Date
 process.env.DB_PATH = tmpDbPath;
 process.env.NODE_ENV = 'test';
 
-import { pipeSourceService, getFifoPath, getSystemdServiceName, parseProcStatState, log as pipeSourcesLog } from '../services/pipeSources';
+import { pipeSourceService, buildRadioServiceContent, getFifoPath, getSystemdServiceName, parseProcStatState, log as pipeSourcesLog } from '../services/pipeSources';
 import * as execModule from '../platform/exec';
 import { ExecError } from '../platform/exec';
 import * as systemdModule from '../platform/systemd';
@@ -824,6 +824,33 @@ test(
     }
   },
 );
+
+test('radio units run as snapaudio while ExecStartPre keeps root for /run setup', async () => {
+  const calls: Call[] = [];
+  const restorePlatform = stubAllPlatformCalls(calls);
+  try {
+    const pipe = await pipeSourceService.create({
+      name: uniqueName('unprivileged-pipe'),
+      type: 'radio',
+      url: 'https://example.com/unprivileged-stream.mp3',
+      reconnect: true,
+      reconnectStreamed: true,
+      reconnectAtEof: true,
+      reconnectDelayMax: 30,
+      idleThreshold: 15000,
+      enabled: false,
+    });
+
+    const content = calls.find(c => c.kind === 'files.installPrivilegedFile')!.args[1] as string;
+    assert.match(content, /^User=snapaudio$/m);
+    assert.match(content, /^Group=audio$/m);
+    assert.match(content, /^ExecStartPre=\+\/bin\/bash -c /m);
+    assert.match(content, /^ExecStart=\/bin\/bash -o pipefail -c /m);
+    assert.equal(buildRadioServiceContent(pipe), content);
+  } finally {
+    restorePlatform();
+  }
+});
 
 test('migrateFifoPaths() skips a radio pipe whose unit file no longer references the old /tmp path (idempotent)', async () => {
   const calls: Call[] = [];

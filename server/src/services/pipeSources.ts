@@ -15,6 +15,7 @@ import {
   assertValidUnitName,
 } from '../platform/systemd';
 import { installPrivilegedFile, readTextFile } from '../platform/files';
+import { UNPRIVILEGED_GROUP, UNPRIVILEGED_USER } from '../platform/unitFile';
 
 export type PipeSourceType = 'radio' | 'mpd';
 
@@ -243,16 +244,16 @@ function buildSourceUri(pipe: PipeSource): string {
 
 // ---- radio: systemd service file ----
 /**
- * The generated unit has no `User=` directive, so systemd runs it (and
- * every `ExecStartPre=`/`ExecStart=` line in it) as root regardless of
- * what user the Node/Express manager process itself runs as. That's what
- * makes it safe for `ExecStartPre` below to `mkdir`/`chgrp` under `/run` --
- * a directory a non-root manager process typically cannot write to
- * directly -- and to `chgrp audio` the FIFO: both run with root's
- * privileges every time this unit starts, independent of Task 12's
- * (not-yet-built) manager privilege model.
+ * `ffmpeg` parses remote, untrusted streams, so the unit runs as an
+ * unprivileged account. Only `ExecStartPre` keeps root through systemd's `+`
+ * prefix: a radio unit can start before `snapmanager.service` recreates
+ * `/run/snapcast-manager` after a reboot. That line is generated from the
+ * slugged pipe name and never contains user-supplied text.
+ *
+ * The FIFO stays group `audio`, mode 660, so `snapaudio` writes it and
+ * snapserver reads it.
  */
-function buildRadioServiceContent(pipe: PipeSource): string {
+export function buildRadioServiceContent(pipe: PipeSource): string {
   // The URL is embedded in a shell ExecStart line run as root by systemd.
   // Routes validate it, but never trust stored data blindly (defense in depth).
   if (/["'`$\\;\n\r\s]/.test(pipe.url)) {
@@ -275,9 +276,11 @@ StartLimitBurst=10
 
 [Service]
 Type=simple
+User=${UNPRIVILEGED_USER}
+Group=${UNPRIVILEGED_GROUP}
 Restart=always
 RestartSec=5
-ExecStartPre=/bin/bash -c 'mkdir -p -m 0770 ${RUNTIME_DIR} && chgrp audio ${RUNTIME_DIR} 2>/dev/null || true; test -p ${fifo} || mkfifo -m 660 ${fifo}; chgrp audio ${fifo} 2>/dev/null || true'
+ExecStartPre=+/bin/bash -c 'mkdir -p -m 0770 ${RUNTIME_DIR} && chgrp audio ${RUNTIME_DIR} 2>/dev/null || true; test -p ${fifo} || mkfifo -m 660 ${fifo}; chgrp audio ${fifo} 2>/dev/null || true'
 ExecStart=/bin/bash -o pipefail -c '/usr/bin/ffmpeg -hide_banner ${flags} -i "${pipe.url}" -f s16le -ar 48000 -ac 2 - | cat > ${fifo}'
 StandardOutput=null
 StandardError=journal
@@ -432,36 +435,9 @@ async function findMpdConf(): Promise<string | null> {
 }
 
 /**
- * Task 7, MPD-directory Option (b): best-effort creation of `RUNTIME_DIR`
- * (mode 0770, group `audio`), called from `writeMpdOutput()` below --
- * always BEFORE that function's `mpd.conf` write and every caller's
- * subsequent `systemctl restart mpd` -- so the directory exists by the
- * time MPD (re)starts and creates its own FIFO inside it. MPD's `fifo`
- * audio-output type creates the FIFO itself internally (there is no
- * `ExecStartPre` hook for it, unlike the radio path above); it can only do
- * that if the *directory* already exists and is writable by the `mpd`
- * user/group (typically `mpd:audio` on Debian) by the time it tries.
- *
- * This runs in the Node process rather than depending on Snapcast
- * Manager's OWN systemd unit gaining a `RuntimeDirectory=` directive
- * (Option (a)) -- see the Task 7 report for the full comparison. Short
- * version: Option (a) only helps if the manager is (1) run via systemd at
- * all and (2) reliably started before mpd on every single boot, neither
- * of which this codebase's current (pre-Task-12) privilege/deployment
- * model guarantees; this function runs every time an mpd-type pipe source
- * is written, regardless of how or whether the manager itself is
- * supervised.
- *
- * `mkdir`/`chgrp` go through `platform/exec.ts`'s `run()`, sudo-prefixed
- * exactly like every other privileged write in this file (see
- * `installPrivilegedFile()`) -- this works whether or not the Node process
- * itself happens to run as root. Both commands are best-effort and never
- * throw: a real `mkdir` permission failure here just means MPD's own
- * internal `mkfifo` will also fail later (an MPD-side problem this
- * function has no way to fix either way), and `chgrp audio` failing (no
- * `audio` group on this system, or insufficient privilege) is tolerated
- * the same way the radio unit's `ExecStartPre` tolerates it
- * (`2>/dev/null || true`).
+ * Best-effort `mkdir` for the MPD path. Group ownership comes from
+ * `RuntimeDirectory=` in `snapmanager.service`, so no `chgrp` is needed here.
+ * A real failure surfaces later as MPD's own `mkfifo` error.
  */
 async function ensureRuntimeDir(): Promise<void> {
   const sudo = needsSudo();
@@ -473,16 +449,6 @@ async function ensureRuntimeDir(): Promise<void> {
     }
   } catch (err) {
     log.warn({ err }, `Could not create ${RUNTIME_DIR}`);
-  }
-  try {
-    if (sudo) {
-      await run('sudo', ['chgrp', 'audio', RUNTIME_DIR]);
-    } else {
-      await run('chgrp', ['audio', RUNTIME_DIR]);
-    }
-  } catch {
-    // 'audio' group may not exist on this system, or we lack privilege to
-    // change it -- tolerate, same as the radio unit's ExecStartPre does.
   }
 }
 
