@@ -17,6 +17,8 @@ import {
 import { installPrivilegedFile, readTextFile } from '../platform/files';
 import {
   assertProtectedDirectivesUnchanged,
+  directiveValues,
+  unprivilegedUserExists,
   UNPRIVILEGED_GROUP,
   UNPRIVILEGED_USER,
 } from '../platform/unitFile';
@@ -606,6 +608,45 @@ export class PipeSourceService {
     } catch (err) {
       log.error({ err }, 'Slug-collision scan failed unexpectedly');
     }
+  }
+
+  /**
+   * Moves radio units this app generated off root. Runs at every startup and
+   * is idempotent. Custom units are logged and left alone, so an admin's edits
+   * are never replaced without being asked. Never throws.
+   */
+  async migrateRadioUnitsToUnprivileged(): Promise<void> {
+    const pipes = this.list().filter(pipe => pipe.type === 'radio');
+    if (pipes.length === 0) return;
+    if (!(await unprivilegedUserExists())) {
+      log.warn('User snapaudio does not exist; radio units keep running as root until install.sh is re-run');
+      return;
+    }
+    for (const pipe of pipes) {
+      try {
+        await this.migrateOneRadioUnit(pipe);
+      } catch (err) {
+        log.error({ err }, `Could not move radio unit for "${pipe.name}" off root`);
+      }
+    }
+  }
+
+  private async migrateOneRadioUnit(pipe: PipeSource): Promise<void> {
+    let onDisk: string;
+    try {
+      onDisk = await readTextFile(getServiceFilePath(pipe.name));
+    } catch {
+      return;
+    }
+    if (directiveValues(onDisk, 'User').length > 0) return;
+
+    const current = JSON.stringify(directiveValues(onDisk, 'ExecStart'));
+    const generated = JSON.stringify(directiveValues(buildRadioServiceContent(pipe), 'ExecStart'));
+    if (current !== generated) {
+      log.warn(`Radio unit for "${pipe.name}" has a custom ExecStart and still runs as root. Set User= manually.`);
+      return;
+    }
+    await this.regenerateService(pipe.id);
   }
 
   async create(data: Omit<PipeSource, 'id' | 'createdAt'>): Promise<PipeSource> {

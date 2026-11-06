@@ -2263,3 +2263,100 @@ test('update() allows changing OTHER fields (not name) without spuriously reject
     restorePlatform();
   }
 });
+
+function legacyRadioUnit(pipe) {
+  return buildRadioServiceContent(pipe).replace(/^User=.*\n/m, '').replace(/^Group=.*\n/m, '');
+}
+
+function installsTo(calls: Call[], destPath: string) {
+  return calls.filter(c => c.kind === 'files.installPrivilegedFile' && c.args[0] === destPath);
+}
+
+test('migrateRadioUnitsToUnprivileged() regenerates a generated unit that has no User=', async () => {
+  const calls: Call[] = [];
+  const restorePlatform = stubAllPlatformCalls(calls);
+  try {
+    const pipe = await createRadioPipeForConfigTests('migrate-generated', calls);
+    const destPath = `/etc/systemd/system/${getSystemdServiceName(pipe.name)}.service`;
+    const restoreRead = stubModuleFn(filesModule, 'readTextFile', async (p: string) => {
+      if (p === destPath) return legacyRadioUnit(pipe);
+      throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+    });
+    try {
+      await pipeSourceService.migrateRadioUnitsToUnprivileged();
+      const installs = installsTo(calls, destPath);
+      assert.equal(installs.length, 1);
+      assert.match(installs[0].args[1], /^User=snapaudio$/m);
+    } finally {
+      restoreRead();
+    }
+  } finally {
+    restorePlatform();
+  }
+});
+
+test('migrateRadioUnitsToUnprivileged() leaves a custom ExecStart unchanged', async () => {
+  const calls: Call[] = [];
+  const restorePlatform = stubAllPlatformCalls(calls);
+  try {
+    const pipe = await createRadioPipeForConfigTests('migrate-custom', calls);
+    const destPath = `/etc/systemd/system/${getSystemdServiceName(pipe.name)}.service`;
+    const custom = legacyRadioUnit(pipe).replace(/^ExecStart=.*$/m, 'ExecStart=/opt/custom/run');
+    const restoreRead = stubModuleFn(filesModule, 'readTextFile', async (p: string) => {
+      if (p === destPath) return custom;
+      throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+    });
+    try {
+      await pipeSourceService.migrateRadioUnitsToUnprivileged();
+      assert.equal(installsTo(calls, destPath).length, 0);
+    } finally {
+      restoreRead();
+    }
+  } finally {
+    restorePlatform();
+  }
+});
+
+test('migrateRadioUnitsToUnprivileged() skips a unit that already sets User=', async () => {
+  const calls: Call[] = [];
+  const restorePlatform = stubAllPlatformCalls(calls);
+  try {
+    const pipe = await createRadioPipeForConfigTests('migrate-idempotent', calls);
+    const destPath = `/etc/systemd/system/${getSystemdServiceName(pipe.name)}.service`;
+    const restoreRead = stubModuleFn(filesModule, 'readTextFile', async (p: string) => {
+      if (p === destPath) return buildRadioServiceContent(pipe);
+      throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+    });
+    try {
+      await pipeSourceService.migrateRadioUnitsToUnprivileged();
+      assert.equal(installsTo(calls, destPath).length, 0);
+    } finally {
+      restoreRead();
+    }
+  } finally {
+    restorePlatform();
+  }
+});
+
+test('migrateRadioUnitsToUnprivileged() changes nothing when snapaudio is missing', async () => {
+  const calls: Call[] = [];
+  const restorePlatform = stubAllPlatformCalls(calls);
+  try {
+    const pipe = await createRadioPipeForConfigTests('migrate-no-user', calls);
+    const destPath = `/etc/systemd/system/${getSystemdServiceName(pipe.name)}.service`;
+    const restoreRun = stubModuleFn(execModule, 'run', async (bin: string) => {
+      if (bin === 'id') throw new Error('no such user');
+      return { stdout: '', stderr: '' };
+    });
+    const restoreRead = stubModuleFn(filesModule, 'readTextFile', async () => legacyRadioUnit(pipe));
+    try {
+      await pipeSourceService.migrateRadioUnitsToUnprivileged();
+      assert.equal(installsTo(calls, destPath).length, 0);
+    } finally {
+      restoreRead();
+      restoreRun();
+    }
+  } finally {
+    restorePlatform();
+  }
+});

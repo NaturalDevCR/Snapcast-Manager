@@ -23,7 +23,8 @@
 
 import { randomUUID } from 'crypto';
 import db from '../database';
-import { UNPRIVILEGED_GROUP, UNPRIVILEGED_USER } from '../platform/unitFile';
+import { logger } from '../logger';
+import { directiveValues, unprivilegedUserExists, UNPRIVILEGED_GROUP, UNPRIVILEGED_USER } from '../platform/unitFile';
 import { run, needsSudo, ExecError } from '../platform/exec';
 import {
   control as systemdControl,
@@ -32,7 +33,7 @@ import {
   logs as systemdLogs,
   assertValidUnitName,
 } from '../platform/systemd';
-import { installPrivilegedFile } from '../platform/files';
+import { installPrivilegedFile, readTextFile } from '../platform/files';
 import {
   buildToneSamples,
   canonicalOutputPath,
@@ -50,6 +51,8 @@ import {
   type PhysicalOutput,
 } from './snapclientOutputs';
 import { diagnoseZones as buildDiagnosis, HW_NAME, type ZoneDiagnosis } from './snapclientDiagnostics';
+
+const log = logger.child({ component: 'snapclientInstances' });
 
 export interface SnapclientInstance {
   id: string;
@@ -545,6 +548,50 @@ export class SnapclientInstanceService {
     await systemdControl(unit, 'restart').catch(() => {});
 
     return this.toView(updated);
+  }
+
+  /**
+   * Moves units this app generated off root. Runs at every startup and is
+   * idempotent. Custom units are logged and left alone. Never throws.
+   */
+  async migrateUnitsToUnprivileged(): Promise<void> {
+    const rows = db.prepare('SELECT * FROM snapclient_instances ORDER BY created_at ASC').all() as any[];
+    if (rows.length === 0) return;
+    if (!(await unprivilegedUserExists())) {
+      log.warn('User snapaudio does not exist; snapclient instances keep running as root until install.sh is re-run');
+      return;
+    }
+    for (const row of rows) {
+      try {
+        await this.migrateOneUnit(rowToInstance(row));
+      } catch (err) {
+        log.error({ err }, `Could not move snapclient instance "${row.name}" off root`);
+      }
+    }
+  }
+
+  private async migrateOneUnit(instance: StoredInstance): Promise<void> {
+    let onDisk: string;
+    try {
+      onDisk = await readTextFile(serviceFileName(instance.id));
+    } catch {
+      return;
+    }
+    if (directiveValues(onDisk, 'User').length > 0) return;
+
+    const current = JSON.stringify(directiveValues(onDisk, 'ExecStart'));
+    const generated = JSON.stringify(directiveValues(buildServiceContent(instance), 'ExecStart'));
+    if (current !== generated) {
+      log.warn(`Snapclient unit for "${instance.name}" has a custom ExecStart and still runs as root. Set User= manually.`);
+      return;
+    }
+
+    await this.writeFiles(instance);
+    if (instance.enabled) {
+      const unit = unitName(instance.id);
+      assertValidUnitName(unit);
+      await systemdControl(unit, 'restart').catch(() => {});
+    }
   }
 
   /** Returns `false` if `id` does not match a real instance (see `getRow()`), `true` on success. */
