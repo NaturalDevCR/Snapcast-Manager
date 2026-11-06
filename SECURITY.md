@@ -16,7 +16,7 @@ This ensures your report reaches the maintainers confidentially and allows time 
 
 ## Threat Model
 
-Snapcast Manager is designed for **trusted local/LAN environments only**. The application runs with elevated system privileges (typically root or sudo) to manage services and packages on the host system.
+Snapcast Manager is designed for **trusted local/LAN environments only**. It runs as the unprivileged `snapmanager` account, but that account's `sudo` grants make it **equivalent to root**, as described under "Privilege model". Anyone who controls the app, including any web admin, should be treated as having root on the host.
 
 **Important security considerations:**
 
@@ -104,13 +104,33 @@ already expect group-`audio` access.
   below. `tar` was ADDED in a post-Task-65 fix pass -- see "`tar` is a
   separate, disclosed GTFOBins-class risk" below.)
 
-**What it explicitly CANNOT do:** run an arbitrary shell (`/bin/bash *` /
-`/bin/sh *` are never granted -- the one bash grant above is a single
-literal, versioned script path, not a wildcard), run an arbitrary binary as
-root outside the list above, or write as root to any path outside the
-`ReadWritePaths=` list in its own systemd unit (see below) even via one of
-the granted tools, because `ProtectSystem=strict` enforces that at the
-kernel mount-namespace level, independent of and in addition to `sudo`.
+**Root equivalence:** `snapmanager` must be treated as root. The `sudo` grants
+are a record of what the app uses, not a containment boundary. No shell is
+granted by name, but root code execution is still reachable in several ways:
+
+- `sudo cp` and `sudo chmod` have no argument limits, and `/etc` is in
+  `ReadWritePaths=`, so a file can be placed in `/etc/sudoers.d/`.
+- `sudo apt-get` accepts hooks such as `APT::Update::Pre-Invoke`.
+- `sudo dpkg` runs arbitrary package maintainer scripts.
+- `sudo make` and `sudo tar` are documented GTFOBins primitives.
+- `snapmanager` can install files into `/etc/systemd/system` and start
+  `snapcast-radio-*.service` or `snapclient-manager-*.service`.
+
+Treat a compromise of this process, or of a web admin account, as a compromise
+of the host.
+
+**Generated units:** radio and snapclient units run as the unprivileged
+`snapaudio` account (primary group `audio`), so `ffmpeg` and `snapclient` do not
+process remote data as root. A radio unit's `ExecStartPre` keeps root through
+systemd's `+` prefix, because it may need to recreate `/run/snapcast-manager`
+before `snapmanager.service` starts; that line is generated and contains no
+user-supplied text. Units with a custom `ExecStart` are not migrated, keep running
+as root, and are logged at startup until `User=` is set manually.
+
+**Raw editor:** the raw radio unit editor rejects changes to `ExecStart*`,
+`ExecStop*`, `ExecReload`, `ExecCondition`, `User`, `Group`, `DynamicUser`,
+`SupplementaryGroups`, `Environment*`, `PAMName` and `AmbientCapabilities`. This
+prevents mistakes. It is not a security boundary, for the reasons above.
 
 ### The systemd sandbox (`snapmanager.service`'s own unit)
 
@@ -188,17 +208,10 @@ oversight:
    work of full artifact signature verification (explicitly out of scope
    here, as it was when first flagged during the download-pipeline
    hardening work).
-3. **Therefore, this sudoers file's actual, honest security property is:**
-   it prevents a compromised `snapmanager` process from acting as root for
-   anything OUTSIDE this specific toolset (no shell, no arbitrary binary
-   execution, no writing to arbitrary files as root via some other
-   command) -- but it does **NOT** prevent a compromised `snapmanager`
-   process from eventually reaching root through the package-management
-   tools it is deliberately granted, if it can also control what those
-   tools are pointed at. This is a real, deliberately-documented
-   limitation. Do not read this sudoers file as full root containment --
-   it is scoped containment, with package management as the known,
-   accepted gap.
+3. **Therefore, these grants do not contain a compromised `snapmanager`
+   process.** They are not the only route to root, as "Root equivalence" above
+   explains: package management is one of several. Do not read the sudoers file
+   as root containment of any kind.
 
 ### `make` is a separate, disclosed GTFOBins-class risk (fix-pass addition)
 
@@ -486,3 +499,7 @@ are NOT yet automated -- this checklist still applies to those.
     and source-list entry (`/etc/apt/sources.list.d/nodesource.list`) are
     present and correct, and that `apt-get install -y nodejs` actually
     installs the requested major version.
+15. Confirm a radio pipe and a snapclient instance work under `snapaudio`: audio
+    plays end to end, `ps -o user= -C ffmpeg` and `ps -o user= -C snapclient`
+    report `snapaudio`, and a reboot recreates the FIFO. Include a host running
+    PipeWire or PulseAudio if snapclient targets it.

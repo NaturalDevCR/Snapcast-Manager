@@ -86,12 +86,9 @@ snapmanager ALL=(root) NOPASSWD: /usr/bin/journalctl -u * -n * --no-pager
 # distinguish "a real package name / a .deb this app itself downloaded"
 # from "a path to an attacker-planted local .deb" or "an attacker-chosen
 # package name". Narrowing this further would be security theater, not
-# real containment. This file's actual, honest security property is: it
-# prevents a compromised snapmanager process from acting as root via
-# anything OUTSIDE this specific toolset (no shell, no arbitrary binary) --
-# it does NOT prevent a compromised snapmanager process from eventually
-# reaching root through the package-management tools it is deliberately
-# granted here, if it can also control what those tools are pointed at.
+# real containment. This file does NOT contain a compromised snapmanager
+# process: several grants below, including cp, chmod, apt-get, dpkg, make and
+# tar, each reach root on their own. See SECURITY.md's "Root equivalence".
 #
 # /usr/sbin/usermod: server/src/services/system.ts's executeDebUpdate()
 # runs `usermod -d /var/lib/snapserver snapserver` after a clean snapserver
