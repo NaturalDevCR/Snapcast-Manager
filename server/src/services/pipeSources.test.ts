@@ -400,7 +400,7 @@ test('setConfigContent() (radio) writes via installPrivilegedFile with mode 0o64
     });
     calls.length = 0; // only care about setConfigContent's own calls now
 
-    const newContent = '[Unit]\nDescription=hand-edited\n';
+    const newContent = validRadioUnit(pipe);
     await pipeSourceService.setConfigContent(pipe.id, newContent);
 
     const installCalls = calls.filter(c => c.kind === 'files.installPrivilegedFile');
@@ -1394,16 +1394,10 @@ async function createRadioPipeForConfigTests(namePrefix: string, calls: Call[]) 
   return pipe;
 }
 
-const VALID_RADIO_UNIT = `[Unit]
-Description=hand-edited
-
-[Service]
-Type=simple
-ExecStart=/usr/bin/ffmpeg -i "https://example.com/x.mp3" -f s16le -
-
-[Install]
-WantedBy=multi-user.target
-`;
+/** A radio unit that only differs from the generated one in unprotected directives. */
+function validRadioUnit(pipe: any, description = 'hand-edited') {
+  return buildRadioServiceContent(pipe).replace(/^Description=.*$/m, `Description=${description}`);
+}
 
 function getBackupRow(pipeId: string): { pipe_id: string; content: string; saved_at: string } | undefined {
   return db.prepare('SELECT * FROM pipe_source_config_backup WHERE pipe_id = ?').get(pipeId) as any;
@@ -1417,7 +1411,7 @@ test('setConfigContent() (radio): valid content passes systemd-analyze verify (e
   try {
     const pipe = await createRadioPipeForConfigTests('task14-verify-valid', calls);
 
-    await pipeSourceService.setConfigContent(pipe.id, VALID_RADIO_UNIT);
+    await pipeSourceService.setConfigContent(pipe.id, validRadioUnit(pipe));
 
     const verifyCalls = calls.filter(c => c.kind === 'exec.run' && c.args[0] === 'systemd-analyze');
     assert.equal(verifyCalls.length, 1);
@@ -1428,7 +1422,7 @@ test('setConfigContent() (radio): valid content passes systemd-analyze verify (e
 
     const installCalls = calls.filter(c => c.kind === 'files.installPrivilegedFile');
     assert.equal(installCalls.length, 1);
-    assert.equal(installCalls[0].args[1], VALID_RADIO_UNIT);
+    assert.equal(installCalls[0].args[1], validRadioUnit(pipe));
   } finally {
     restorePlatform();
   }
@@ -1456,7 +1450,7 @@ test('setConfigContent() (radio): systemd-analyze verify non-zero exit REJECTS t
     const pipe = await createRadioPipeForConfigTests('task14-verify-invalid', calls);
 
     await assert.rejects(
-      () => pipeSourceService.setConfigContent(pipe.id, VALID_RADIO_UNIT),
+      () => pipeSourceService.setConfigContent(pipe.id, validRadioUnit(pipe)),
       /Failed to parse service type/,
     );
 
@@ -1503,7 +1497,7 @@ test('setConfigContent() (radio): systemd-analyze missing (ExecError exitCode: n
     // macOS lsof fallback and apt.ts's isInstalled() exitCode===null rethrow
     // (mirrored here as "proceed", since this is a missing-tool fallback,
     // not a real execution failure of the file operation itself).
-    await pipeSourceService.setConfigContent(pipe.id, VALID_RADIO_UNIT);
+    await pipeSourceService.setConfigContent(pipe.id, validRadioUnit(pipe));
 
     assert.ok(warnCalls.length > 0, 'expected a warning to be logged when systemd-analyze is unavailable');
 
@@ -1550,29 +1544,72 @@ WantedBy=multi-user.target
   }
 });
 
-test('setConfigContent() (radio): content with only [Unit]/[Service]/[Install], however unusual its directives, passes the section check', async () => {
+test('setConfigContent() (radio): unprotected directives remain freely editable', async () => {
   const calls: Call[] = [];
   const restorePlatform = stubAllPlatformCalls(calls);
   try {
     const pipe = await createRadioPipeForConfigTests('task14-section-ok', calls);
-    const unusualButAllowed = `[Unit]
-Description=weird but legal
-
-[Service]
-Type=simple
-User=someone
-Restart=on-failure
-RestartSec=17
-ExecStart=/usr/bin/ffmpeg -i "https://example.com/x.mp3" -f s16le -
-
-[Install]
-WantedBy=multi-user.target
-`;
+    const unusualButAllowed = validRadioUnit(pipe)
+      .replace('Restart=always', 'Restart=on-failure')
+      .replace('RestartSec=5', 'RestartSec=17');
 
     await pipeSourceService.setConfigContent(pipe.id, unusualButAllowed);
 
     const installCalls = calls.filter(c => c.kind === 'files.installPrivilegedFile');
-    assert.equal(installCalls.length, 1, 'directive freedom within allowed sections must not be restricted');
+    assert.equal(installCalls.length, 1);
+  } finally {
+    restorePlatform();
+  }
+});
+
+test('setConfigContent() (radio): changing User is rejected before anything is written', async () => {
+  const calls: Call[] = [];
+  const restorePlatform = stubAllPlatformCalls(calls);
+  try {
+    const pipe = await createRadioPipeForConfigTests('protected-user', calls);
+    const edited = validRadioUnit(pipe).replace('User=snapaudio', 'User=root');
+
+    await assert.rejects(() => pipeSourceService.setConfigContent(pipe.id, edited), /User/);
+
+    assert.equal(calls.filter(c => c.kind === 'files.installPrivilegedFile').length, 0);
+    assert.equal(getBackupRow(pipe.id), undefined);
+  } finally {
+    restorePlatform();
+  }
+});
+
+test('setConfigContent() (radio): changing ExecStart is rejected', async () => {
+  const calls: Call[] = [];
+  const restorePlatform = stubAllPlatformCalls(calls);
+  try {
+    const pipe = await createRadioPipeForConfigTests('protected-exec', calls);
+    const edited = validRadioUnit(pipe).replace(/^ExecStart=.*$/m, 'ExecStart=/bin/sh -c "id"');
+
+    await assert.rejects(() => pipeSourceService.setConfigContent(pipe.id, edited), /ExecStart/);
+  } finally {
+    restorePlatform();
+  }
+});
+
+test('setConfigContent() (radio): a custom on-disk unit stays editable without changing its ExecStart', async () => {
+  const calls: Call[] = [];
+  const restorePlatform = stubAllPlatformCalls(calls);
+  try {
+    const pipe = await createRadioPipeForConfigTests('protected-custom', calls);
+    const onDisk = '[Service]\nType=simple\nRestart=always\nExecStart=/opt/custom/run\n';
+    const destPath = `/etc/systemd/system/${getSystemdServiceName(pipe.name)}.service`;
+    const restoreFs = stubFsPromises({
+      readFile: async (p: string) => {
+        if (p === destPath) return onDisk;
+        throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+      },
+    });
+    try {
+      await pipeSourceService.setConfigContent(pipe.id, onDisk.replace('Restart=always', 'Restart=no'));
+      assert.equal(calls.filter(c => c.kind === 'files.installPrivilegedFile').length, 1);
+    } finally {
+      restoreFs();
+    }
   } finally {
     restorePlatform();
   }
@@ -1585,7 +1622,7 @@ test('setConfigContent() (radio): saves the PRE-edit on-disk content to pipe_sou
   const restorePlatform = stubAllPlatformCalls(calls);
   try {
     const pipe = await createRadioPipeForConfigTests('task14-backup-existing', calls);
-    const oldContent = '[Unit]\nDescription=the OLD content\n';
+    const oldContent = validRadioUnit(pipe, 'the OLD content');
     const destPath = `/etc/systemd/system/${getSystemdServiceName(pipe.name)}.service`;
     const restoreFs = stubFsPromises({
       readFile: async (p: string) => {
@@ -1594,7 +1631,7 @@ test('setConfigContent() (radio): saves the PRE-edit on-disk content to pipe_sou
       },
     });
     try {
-      await pipeSourceService.setConfigContent(pipe.id, VALID_RADIO_UNIT);
+      await pipeSourceService.setConfigContent(pipe.id, validRadioUnit(pipe));
 
       const row = getBackupRow(pipe.id);
       assert.ok(row, 'expected a backup row to have been written');
@@ -1602,7 +1639,7 @@ test('setConfigContent() (radio): saves the PRE-edit on-disk content to pipe_sou
 
       const installCalls = calls.filter(c => c.kind === 'files.installPrivilegedFile');
       assert.equal(installCalls.length, 1);
-      assert.equal(installCalls[0].args[1], VALID_RADIO_UNIT, 'the NEW content, not the backed-up one, must be installed');
+      assert.equal(installCalls[0].args[1], validRadioUnit(pipe), 'the NEW content, not the backed-up one, must be installed');
     } finally {
       restoreFs();
     }
@@ -1619,7 +1656,7 @@ test('setConfigContent() (radio): a first-time edit (no prior on-disk file) skip
     // No fs stub -- the real fs.readFile() genuinely ENOENTs against this
     // never-actually-written path, exercising the real "getConfigContent()
     // throws" path setConfigContent() must tolerate.
-    await pipeSourceService.setConfigContent(pipe.id, VALID_RADIO_UNIT);
+    await pipeSourceService.setConfigContent(pipe.id, validRadioUnit(pipe));
 
     const row = getBackupRow(pipe.id);
     assert.equal(row, undefined, 'no backup row should exist for a first-time edit with nothing to preserve');
@@ -1637,7 +1674,7 @@ test('setConfigContent() upserts the backup row (a SECOND edit overwrites the fi
   try {
     const pipe = await createRadioPipeForConfigTests('task14-backup-upsert', calls);
     const destPath = `/etc/systemd/system/${getSystemdServiceName(pipe.name)}.service`;
-    let currentOnDisk = '[Unit]\nDescription=version A\n';
+    let currentOnDisk = validRadioUnit(pipe, 'version A');
     const restoreFs = stubFsPromises({
       readFile: async (p: string) => {
         if (p === destPath) return currentOnDisk;
@@ -1645,12 +1682,12 @@ test('setConfigContent() upserts the backup row (a SECOND edit overwrites the fi
       },
     });
     try {
-      await pipeSourceService.setConfigContent(pipe.id, '[Unit]\nDescription=version B\n');
-      assert.equal(getBackupRow(pipe.id)!.content, '[Unit]\nDescription=version A\n');
+      await pipeSourceService.setConfigContent(pipe.id, validRadioUnit(pipe, 'version B'));
+      assert.equal(getBackupRow(pipe.id)!.content, validRadioUnit(pipe, 'version A'));
 
-      currentOnDisk = '[Unit]\nDescription=version B\n';
-      await pipeSourceService.setConfigContent(pipe.id, '[Unit]\nDescription=version C\n');
-      assert.equal(getBackupRow(pipe.id)!.content, '[Unit]\nDescription=version B\n');
+      currentOnDisk = validRadioUnit(pipe, 'version B');
+      await pipeSourceService.setConfigContent(pipe.id, validRadioUnit(pipe, 'version C'));
+      assert.equal(getBackupRow(pipe.id)!.content, validRadioUnit(pipe, 'version B'));
 
       const allRows = db.prepare('SELECT * FROM pipe_source_config_backup WHERE pipe_id = ?').all(pipe.id);
       assert.equal(allRows.length, 1, 'exactly one backup slot per pipe -- never a growing history');
@@ -1766,7 +1803,7 @@ test('rollbackConfig(): undo/redo falls out naturally -- a second rollback resto
   try {
     const pipe = await createRadioPipeForConfigTests('task14-rollback-undoredo', calls);
     const destPath = `/etc/systemd/system/${getSystemdServiceName(pipe.name)}.service`;
-    let currentOnDisk = '[Unit]\nDescription=version ONE\n';
+    let currentOnDisk = validRadioUnit(pipe, 'version ONE');
     const restoreFs = stubFsPromises({
       readFile: async (p: string) => {
         if (p === destPath) return currentOnDisk;
@@ -1775,26 +1812,26 @@ test('rollbackConfig(): undo/redo falls out naturally -- a second rollback resto
     });
     try {
       // Edit 1 -> ONE backed up, TWO installed.
-      await pipeSourceService.setConfigContent(pipe.id, '[Unit]\nDescription=version TWO\n');
-      currentOnDisk = '[Unit]\nDescription=version TWO\n';
-      assert.equal(getBackupRow(pipe.id)!.content, '[Unit]\nDescription=version ONE\n');
+      await pipeSourceService.setConfigContent(pipe.id, validRadioUnit(pipe, 'version TWO'));
+      currentOnDisk = validRadioUnit(pipe, 'version TWO');
+      assert.equal(getBackupRow(pipe.id)!.content, validRadioUnit(pipe, 'version ONE'));
 
       // Rollback 1 -> installs ONE (undo), backs up TWO in the process.
       await pipeSourceService.rollbackConfig(pipe.id);
       const installCallsAfterFirstRollback = calls.filter(c => c.kind === 'files.installPrivilegedFile');
       assert.equal(
         installCallsAfterFirstRollback[installCallsAfterFirstRollback.length - 1].args[1],
-        '[Unit]\nDescription=version ONE\n',
+        validRadioUnit(pipe, 'version ONE'),
       );
-      currentOnDisk = '[Unit]\nDescription=version ONE\n';
-      assert.equal(getBackupRow(pipe.id)!.content, '[Unit]\nDescription=version TWO\n');
+      currentOnDisk = validRadioUnit(pipe, 'version ONE');
+      assert.equal(getBackupRow(pipe.id)!.content, validRadioUnit(pipe, 'version TWO'));
 
       // Rollback 2 (redo) -> installs TWO again.
       await pipeSourceService.rollbackConfig(pipe.id);
       const installCallsAfterSecondRollback = calls.filter(c => c.kind === 'files.installPrivilegedFile');
       assert.equal(
         installCallsAfterSecondRollback[installCallsAfterSecondRollback.length - 1].args[1],
-        '[Unit]\nDescription=version TWO\n',
+        validRadioUnit(pipe, 'version TWO'),
       );
     } finally {
       restoreFs();

@@ -15,7 +15,11 @@ import {
   assertValidUnitName,
 } from '../platform/systemd';
 import { installPrivilegedFile, readTextFile } from '../platform/files';
-import { UNPRIVILEGED_GROUP, UNPRIVILEGED_USER } from '../platform/unitFile';
+import {
+  assertProtectedDirectivesUnchanged,
+  UNPRIVILEGED_GROUP,
+  UNPRIVILEGED_USER,
+} from '../platform/unitFile';
 
 export type PipeSourceType = 'radio' | 'mpd';
 
@@ -307,9 +311,8 @@ const ALLOWED_RADIO_UNIT_SECTIONS = new Set(['Unit', 'Service', 'Install']);
 
 /**
  * Rejects any top-level `[SectionName]` header other than `[Unit]`,
- * `[Service]`, or `[Install]`. Deliberately does NOT inspect the
- * directives/keys inside allowed sections -- a full directive allowlist
- * would defeat this endpoint's purpose as a power-user raw-config override.
+ * `[Service]`, or `[Install]`. Directive values are checked separately by
+ * `assertProtectedDirectivesUnchanged()`.
  * Runs BEFORE `verifyRadioServiceContent()` in `setConfigContent()` below:
  * a cheap, synchronous structural check is a reasonable thing to reject on
  * before paying for a `systemd-analyze` spawn, though nothing here depends
@@ -1154,6 +1157,15 @@ export class PipeSourceService {
     }
   }
 
+  /** The on-disk unit, so custom units stay editable, or the generated one when there is no file. */
+  private async radioUnitBaseline(pipe: PipeSource): Promise<string> {
+    try {
+      return (await this.getConfigContent(pipe.id)).content;
+    } catch {
+      return buildRadioServiceContent(pipe);
+    }
+  }
+
   /**
    * Task 14: hardened raw-config editor for `PUT /:id/config`. This is an
    * intentional power-user override -- the admin can already view and fully
@@ -1163,13 +1175,14 @@ export class PipeSourceService {
    * back), not an authorization boundary.
    *
    * Order of operations for the `radio` branch: (1) cheap, synchronous
-   * section-structure check -- `assertAllowedRadioUnitSections()` -- runs
-   * first since there's no reason to pay for a `systemd-analyze` spawn on
-   * content that's structurally rejected already; (2) `systemd-analyze
-   * verify` on a temp file -- `verifyRadioServiceContent()`; (3) only once
-   * both pass does this back up the CURRENT on-disk content (best-effort --
-   * see `backupCurrentConfig()`) and then actually install the new content.
-   * A rejection at (1) or (2) throws before anything on disk changes and
+   * section-structure check -- `assertAllowedRadioUnitSections()`; (2)
+   * protected directive check -- `assertProtectedDirectivesUnchanged()`
+   * against the on-disk unit (or the generated one when there is no file);
+   * (3) `systemd-analyze verify` on a temp file --
+   * `verifyRadioServiceContent()`; (4) only once all pass does this back up
+   * the CURRENT on-disk content (best-effort -- see
+   * `backupCurrentConfig()`) and then actually install the new content.
+   * A rejection at (1), (2) or (3) throws before anything on disk changes and
    * before any systemd call is made. `mpd`-type pipes have no unit-file
    * syntax to verify (their content is an `audio_output {}` block inside
    * `mpd.conf`) -- they skip straight to the backup step.
@@ -1180,6 +1193,7 @@ export class PipeSourceService {
 
     if (pipe.type === 'radio') {
       assertAllowedRadioUnitSections(content);
+      assertProtectedDirectivesUnchanged(content, await this.radioUnitBaseline(pipe));
       await verifyRadioServiceContent(content);
     }
 
