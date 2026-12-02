@@ -8,6 +8,13 @@ each `release.yml` run (see .github/workflows/release.yml) -- do not hand
 edit entries below; amend the source commit message instead and
 regenerate.
 
+## [0.4.5] - 2026-12-02
+
+### 🐛 Bug Fixes
+
+- *(logs)* Show logs for snapclient instances with UUID ids
+- *(client-mode)* Stop server menus showing on client-only installs
+- *(logs)* Hide Snapserver and AirPlay logs on client-only installs
 ## [0.4.4] - 2026-11-06
 
 ### 🚀 Features
