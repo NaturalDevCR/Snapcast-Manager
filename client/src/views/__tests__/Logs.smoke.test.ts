@@ -63,3 +63,51 @@ describe('Logs.vue snapclient instance logs', () => {
     expect(wrapper.text()).toContain('instance log line');
   });
 });
+
+describe('Logs.vue on a client-only install', () => {
+  function stubApi(mode: 'client' | 'both') {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const body = url.endsWith('/api/status')
+        ? { status: 'online', mode }
+        : url.endsWith('/snapclient-instances')
+          ? { instances: [] }
+          : { logs: 'some log line' };
+      return {
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        headers: { get: () => 'application/json' },
+        json: async () => body,
+        text: async () => JSON.stringify(body),
+      } as unknown as Response;
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  }
+
+  // No snapserver or shairport-sync runs on a client-only install, so
+  // their log buttons only lead to empty or failing journals.
+  it('hides the Snapserver and AirPlay buttons and opens Manager logs', async () => {
+    const fetchMock = stubApi('client');
+    const wrapper = await mountSmokeTest(Logs, '/logs?filter=snapclient');
+    const labels = wrapper.findAll('button').map((b) => b.text());
+
+    expect(labels.some((l) => l.includes('Snapserver'))).toBe(false);
+    expect(labels.some((l) => l.includes('AirPlay'))).toBe(false);
+    expect(labels.some((l) => l.includes('Manager'))).toBe(true);
+
+    const urls = fetchMock.mock.calls.map(([u]) => String(u));
+    expect(urls.some((u) => u.endsWith('/system/logs/snapserver'))).toBe(false);
+    expect(urls.some((u) => u.endsWith('/system/logs/snapmanager'))).toBe(true);
+  });
+
+  it('keeps the Snapserver and AirPlay buttons in both mode', async () => {
+    stubApi('both');
+    const wrapper = await mountSmokeTest(Logs, '/logs');
+    const labels = wrapper.findAll('button').map((b) => b.text());
+
+    expect(labels.some((l) => l.includes('Snapserver'))).toBe(true);
+    expect(labels.some((l) => l.includes('AirPlay'))).toBe(true);
+  });
+});

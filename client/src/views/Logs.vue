@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from 'vue';
+import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { useRoute } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { useSystemStore } from '../stores/system';
@@ -56,7 +56,15 @@ const switchService = (service: string) => {
   fetchLogs();
 };
 
+// No snapserver or shairport-sync runs on a client-only install, so those
+// buttons would only open empty or failing journals.
+const isClientInstall = computed(() => systemStore.snapcastMode === 'client');
+
 onMounted(async () => {
+  // Cached after the router guard's first call; needed here so the default
+  // tab below is right before the first fetch.
+  await systemStore.ensureMode();
+  if (isClientInstall.value) activeService.value = 'snapmanager';
   // Always load instances when filter=snapclient is requested (client mode nav)
   if (systemStore.installedPackages.snapclient || route.query.filter === 'snapclient') {
     await instanceStore.fetchInstances();
@@ -98,13 +106,13 @@ onUnmounted(() => {
       <!-- Service Selector -->
       <div class="flex flex-wrap gap-2">
         <!-- Server services -->
-        <button @click="switchService('snapserver')"
+        <button v-if="!isClientInstall" @click="switchService('snapserver')"
           :class="['flex items-center gap-2 px-3.5 py-2 rounded-lg font-semibold text-sm transition-colors border',
             activeService === 'snapserver' ? 'bg-brand-primary/10 text-brand-primary-text border-brand-primary/30' : 'bg-inset text-text-muted border-line hover:border-brand-primary/30 hover:text-text-main']">
           <span class="material-symbols-outlined text-[1.1rem]">router</span>
           <span>{{ t('logs.snapserver') }}</span>
         </button>
-        <button @click="switchService('shairport-sync')"
+        <button v-if="!isClientInstall" @click="switchService('shairport-sync')"
           :class="['flex items-center gap-2 px-3.5 py-2 rounded-lg font-semibold text-sm transition-colors border',
             activeService === 'shairport-sync' ? 'bg-brand-primary/10 text-brand-primary-text border-brand-primary/30' : 'bg-inset text-text-muted border-line hover:border-brand-primary/30 hover:text-text-main']">
           <span class="material-symbols-outlined text-[1.1rem]">cast</span>
