@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { nextTick } from 'vue';
 import Logs from '../Logs.vue';
 import { mountSmokeTest } from '../../test/mountView';
@@ -27,5 +27,39 @@ describe('Logs.vue', () => {
     expect(wrapper.text()).toContain('Supervisión en tiempo real de tus servicios.');
     expect(wrapper.text()).toContain('Sincronizar Ahora');
     expect(wrapper.text()).toContain('Salida de Consola');
+  });
+});
+
+describe('Logs.vue snapclient instance logs', () => {
+  // Task 8 switched new instance ids from `inst-<timestamp>` to
+  // randomUUID(). The view used to recognise an instance only by the
+  // `snapclient-inst-` prefix, so a UUID instance was sent to
+  // /system/logs/snapclient-<uuid> (400) and showed "Failed to fetch logs".
+  it.each([
+    ['UUID id', '270793a5-c88a-4baf-a7aa-3939dc9e5f4e'],
+    ['legacy inst- id', 'inst-1700000000000'],
+  ])('fetches logs from the instance endpoint for a %s', async (_label, id) => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const body = url.endsWith('/snapclient-instances')
+        ? { instances: [{ id, name: 'Spa 4', status: 'active' }] }
+        : { logs: 'instance log line' };
+      return {
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        headers: { get: () => 'application/json' },
+        json: async () => body,
+        text: async () => JSON.stringify(body),
+      } as unknown as Response;
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const wrapper = await mountSmokeTest(Logs, '/logs?filter=snapclient');
+    const urls = fetchMock.mock.calls.map(([u]) => String(u));
+
+    expect(urls.some((u) => u.endsWith(`/snapclient-instances/${id}/logs`))).toBe(true);
+    expect(urls.some((u) => u.includes('/system/logs/'))).toBe(false);
+    expect(wrapper.text()).toContain('instance log line');
   });
 });

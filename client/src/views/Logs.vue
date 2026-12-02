@@ -17,6 +17,7 @@ const uiStore = useUIStore();
 const instanceStore = useSnapclientInstancesStore();
 
 type ServerService = 'snapserver' | 'shairport-sync' | 'snapmanager';
+const INSTANCE_KEY_PREFIX = 'snapclient-';
 const activeService = ref<string>('snapserver');
 const logs = ref('');
 // `logs === ''` used to double as "still loading", so a failed fetch or a
@@ -29,8 +30,13 @@ let refreshInterval: number | null = null;
 const fetchLogs = async () => {
   loadError.value = false;
   try {
-    if (activeService.value.startsWith('snapclient-inst-')) {
-      const id = activeService.value.replace('snapclient-', '');
+    // Every instance button uses the `snapclient-<id>` key, and ids are
+    // randomUUID() since Task 8 (older rows keep `inst-<timestamp>`). No
+    // fixed service is named `snapclient-*`, so the prefix alone marks an
+    // instance; checking for `snapclient-inst-` sent UUID instances to
+    // /system/logs, which rejects them.
+    if (activeService.value.startsWith(INSTANCE_KEY_PREFIX)) {
+      const id = activeService.value.slice(INSTANCE_KEY_PREFIX.length);
       logs.value = (await instanceStore.fetchInstanceLogs(id)) ?? '';
     } else {
       logs.value = (await systemStore.getLogs(activeService.value as ServerService)) ?? '';
