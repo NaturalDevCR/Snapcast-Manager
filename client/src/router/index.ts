@@ -15,6 +15,8 @@ import Onboarding from '../views/Onboarding.vue'
 import UiKit from '../views/dev/UiKit.vue'
 
 import { fetchApi } from '../utils/api'
+import { useSystemStore } from '../stores/system'
+import { clientModeRedirect } from '../utils/clientMode'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -143,6 +145,15 @@ router.beforeEach(async (to, _from, next) => {
 
   if (to.meta.requiresAuth && !currentToken) {
     next('/login');
+  } else if (to.meta.requiresAuth) {
+    // Resolve the install mode BEFORE the page renders, so a client-only
+    // install never paints a server page (and its menus) first. See
+    // utils/clientMode.ts.
+    const systemStore = useSystemStore();
+    await systemStore.ensureMode();
+    const redirect = clientModeRedirect(systemStore.snapcastMode, to.path, to.query);
+    if (redirect) next(redirect);
+    else next();
   } else if (to.path === '/setup' && currentToken) {
     // If already logged in, no need for setup
     next('/');

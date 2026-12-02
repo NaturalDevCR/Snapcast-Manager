@@ -14,6 +14,7 @@ import { useAuthStore } from '../stores/auth';
 import { useSystemStore } from '../stores/system';
 import { useUIStore } from '../stores/ui';
 import { serverNavGroups, isNavHrefActive } from '../utils/serverNav';
+import { isClientView } from '../utils/clientMode';
 import { version } from '../../package.json';
 
 defineProps<{ showClose?: boolean }>();
@@ -26,11 +27,7 @@ const authStore = useAuthStore();
 const systemStore = useSystemStore();
 const uiStore = useUIStore();
 
-const isClientMode = computed(
-  () =>
-    route.path.startsWith('/client') ||
-    (route.path === '/logs' && route.query.filter === 'snapclient'),
-);
+const isClientMode = computed(() => isClientView(systemStore.snapcastMode, route.path, route.query));
 
 interface NavLink {
   key: string;

@@ -10,16 +10,16 @@
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useSystemStore } from '../stores/system';
-import { useRoute, useRouter } from 'vue-router';
+import { useRoute } from 'vue-router';
 import ToastNotification from './ToastNotification.vue';
 import ConfirmDialog from './ConfirmDialog.vue';
 import PromptDialog from './PromptDialog.vue';
 import AppSidebar from './AppSidebar.vue';
+import { isClientView } from '../utils/clientMode';
 
 const { t } = useI18n({ useScope: 'global' });
 const systemStore = useSystemStore();
 const route = useRoute();
-const router = useRouter();
 
 const isMobileMenuOpen = ref(false);
 
@@ -32,11 +32,10 @@ onMounted(async () => {
   // the inline <script> there), so Login/Setup -- which don't render this
   // component -- also get the correct theme on first paint.
   document.addEventListener('keydown', onKeydown);
-  await systemStore.fetchMode();
-  // Auto-redirect to the correct view based on install mode
-  if (systemStore.snapcastMode === 'client' && route.path === '/') {
-    router.replace('/client');
-  }
+  // The router guard already resolved the mode and sent a client-only
+  // install away from server pages (utils/clientMode.ts); this is a no-op
+  // then, and a retry if that request failed.
+  await systemStore.ensureMode();
 });
 
 onUnmounted(() => {
@@ -47,9 +46,7 @@ watch(() => route.fullPath, () => {
   isMobileMenuOpen.value = false;
 });
 
-const isClientMode = computed(
-  () => route.path.startsWith('/client') || (route.path === '/logs' && route.query.filter === 'snapclient'),
-);
+const isClientMode = computed(() => isClientView(systemStore.snapcastMode, route.path, route.query));
 </script>
 
 <template>

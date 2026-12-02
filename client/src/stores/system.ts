@@ -231,9 +231,22 @@ export const useSystemStore = defineStore('system', () => {
     try {
       const data = await fetchApi('/status');
       if (data.mode) snapcastMode.value = data.mode;
+      modeLoaded = true;
     } catch (err) {
       console.error('Failed to fetch snapcast mode:', err);
     }
+  }
+
+  // The install mode never changes while the app runs, so the router guard
+  // only needs to ask once. A failed request is retried on the next
+  // navigation (modeLoaded stays false) instead of pinning the 'both'
+  // default.
+  let modeLoaded = false;
+  let modeRequest: Promise<void> | null = null;
+  async function ensureMode() {
+    if (modeLoaded) return;
+    modeRequest ??= fetchMode().finally(() => { modeRequest = null; });
+    await modeRequest;
   }
 
   async function fetchMympdInfo() {
@@ -312,6 +325,7 @@ export const useSystemStore = defineStore('system', () => {
     fetchServerConfig,
     saveServerConfig,
     fetchMode,
+    ensureMode,
     fetchMympdInfo,
     refreshAll
   };
