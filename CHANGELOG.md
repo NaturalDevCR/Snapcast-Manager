@@ -8,6 +8,20 @@ each `release.yml` run (see .github/workflows/release.yml) -- do not hand
 edit entries below; amend the source commit message instead and
 regenerate.
 
+## [0.5.1] - 2026-12-03
+
+### 🚀 Features
+
+- *(install)* Install alsa-utils with the other system tools
+- *(snapclient)* Explain connected USB DACs that have no sound card
+- *(install)* Load snd-usb-audio now and at every boot
+
+### 🐛 Bug Fixes
+
+- *(system)* Stop failing snapclient installs on the disabled package unit
+- *(client)* Skip the snapserver onboarding wizard on client-only installs
+- *(client)* Refresh the client page after installing snapclient
+- *(exec)* Name a missing binary or a signal instead of "code null"
 ## [0.5.0] - 2026-12-03
 
 ### 🚀 Features
