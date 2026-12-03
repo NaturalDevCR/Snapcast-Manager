@@ -90,6 +90,8 @@
   "lastStartLost": "El DAC en {port} desapareció; reiniciando",
   "lastStartNever": "Aún no arrancó en este puerto",
   "noPhysicalOutputs": "No se encontraron salidas de sonido en /dev/snd/by-path.",
+  "silentNoPlug": "{product} en {port} no tiene nada enchufado en el jack, así que todavía no tiene tarjeta de sonido. Conecta el cable y vuelve a abrir esta lista.",
+  "silentNoDriver": "{product} en {port} no tiene cargado el driver ALSA. Corre: modprobe snd-usb-audio",
   "diagnostics": "Diagnóstico de salidas",
   "diagnosticsDescription": "Solo lectura. Qué salida de sonido usa ahora cada zona y quién la tiene abierta.",
   "diagRefresh": "Actualizar",

@@ -56,14 +56,17 @@ function stub(key: string, impl: (...args: any[]) => any): () => void {
   };
 }
 
-test('GET /outputs lists physical outputs', async () => {
+test('GET /outputs lists physical outputs and USB audio devices without a card', async () => {
   const restore = stub('listOutputs', async () => [{ path: 'p', port: 'USB 1.2', pcm: 'hw:1,0', inUseBy: null }]);
+  const restoreSilent = stub('listSilentUsbAudio', async () => [{ port: 'USB 1.3', product: 'Adapter', reason: 'no-plug' }]);
   try {
     const r = await call('GET', '/outputs');
     assert.equal(r.status, 200);
     assert.equal(r.body.outputs[0].port, 'USB 1.2');
+    assert.deepEqual(r.body.silentUsbAudio, [{ port: 'USB 1.3', product: 'Adapter', reason: 'no-plug' }]);
   } finally {
     restore();
+    restoreSilent();
   }
 });
 

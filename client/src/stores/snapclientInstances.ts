@@ -15,6 +15,7 @@ import type {
   AudioDevice,
   CreateSnapclientInstanceInput,
   PhysicalOutput,
+  SilentUsbAudio,
   SnapclientControlAction,
   SnapclientInstance,
   TestOutputToneInput,
@@ -24,12 +25,14 @@ import type {
   ZoneWarning,
 } from '@shared/snapclientInstances';
 
-export type { AlsaControl, AudioDevice, PhysicalOutput, SnapclientInstance, ZoneDiagnosis, ZoneWarning };
+export type { AlsaControl, AudioDevice, PhysicalOutput, SilentUsbAudio, SnapclientInstance, ZoneDiagnosis, ZoneWarning };
 
 export const useSnapclientInstancesStore = defineStore('snapclientInstances', () => {
   const instances = ref<SnapclientInstance[]>([]);
   const devices = ref<AudioDevice[]>([]);
   const outputs = ref<PhysicalOutput[]>([]);
+  // Connected USB audio devices with no ALSA card (see OutputPicker.vue).
+  const silentUsbAudio = ref<SilentUsbAudio[]>([]);
   const diagnostics = ref<ZoneDiagnosis[]>([]);
   const loading = ref(false);
   const loadingMessage = ref('');
@@ -60,8 +63,9 @@ export const useSnapclientInstancesStore = defineStore('snapclientInstances', ()
 
   async function fetchOutputs() {
     try {
-      const data = await fetchApi<{ outputs: PhysicalOutput[] }>('/snapclient-instances/outputs');
+      const data = await fetchApi<{ outputs: PhysicalOutput[]; silentUsbAudio?: SilentUsbAudio[] }>('/snapclient-instances/outputs');
       outputs.value = data.outputs;
+      silentUsbAudio.value = data.silentUsbAudio ?? [];
     } catch (err) {
       console.error('Failed to fetch physical outputs:', err);
     }
@@ -157,6 +161,7 @@ export const useSnapclientInstancesStore = defineStore('snapclientInstances', ()
     instances,
     devices,
     outputs,
+    silentUsbAudio,
     diagnostics,
     loading,
     loadingMessage,

@@ -495,6 +495,7 @@ onMounted(async () => {
                   v-model="output"
                   v-model:confirmed="outputConfirmed"
                   :outputs="instanceStore.outputs"
+                  :silent="instanceStore.silentUsbAudio"
                   :instance-id="editingInstance?.id ?? null"
                   :zone-name="form.name"
                 />

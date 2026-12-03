@@ -20,6 +20,20 @@ function mountPicker(props: Partial<InstanceType<typeof OutputPicker>['$props']>
 }
 
 describe('OutputPicker', () => {
+  it('explains connected USB audio devices that have no sound card yet', () => {
+    const w = mountPicker({
+      outputs: [],
+      silent: [
+        { port: 'USB 1.4', product: 'USB-C to 3.5mm Headphone Jack Adapter', reason: 'no-plug' },
+        { port: 'USB 2', product: 'USB DAC', reason: 'no-driver' },
+      ],
+    });
+    const text = w.text();
+    expect(text).toContain('USB-C to 3.5mm Headphone Jack Adapter on USB 1.4 has nothing plugged into its jack');
+    expect(text).toContain('USB DAC on USB 2 has no ALSA driver loaded');
+    expect(text).toContain('modprobe snd-usb-audio');
+  });
+
   it('shows card, port, path and current PCM; disables ports used by other instances', () => {
     const w = mountPicker();
     const text = w.text();

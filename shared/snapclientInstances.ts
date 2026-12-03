@@ -54,6 +54,18 @@ export interface PhysicalOutput {
   inUseBy: { id: string; name: string } | null;
 }
 
+/**
+ * A USB audio device with no ALSA card, so it cannot be picked as an
+ * output. `no-plug`: an adapter that only exposes audio while something is
+ * in its jack (Apple USB-C to 3.5 mm). `no-driver`: it has audio
+ * interfaces but snd-usb-audio did not claim them.
+ */
+export interface SilentUsbAudio {
+  port: string;
+  product: string;
+  reason: 'no-plug' | 'no-driver';
+}
+
 export interface AlsaControl {
   name: string;
   percent: number;

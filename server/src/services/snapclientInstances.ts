@@ -44,6 +44,7 @@ import {
   LAUNCH_STATE_DIR,
   LAUNCHER_PATH,
   listPhysicalOutputs,
+  listSilentUsbAudio,
   portLabel,
   readLaunchState,
   TONE,
@@ -51,6 +52,7 @@ import {
   type PhysicalOutput,
 } from './snapclientOutputs';
 import { diagnoseZones as buildDiagnosis, HW_NAME, type ZoneDiagnosis } from './snapclientDiagnostics';
+import type { SilentUsbAudio } from '@shared/snapclientInstances';
 
 const log = logger.child({ component: 'snapclientInstances' });
 
@@ -246,6 +248,11 @@ export class SnapclientInstanceService {
   }
 
   /** Physical ports with the instance using each one, if any. */
+  /** USB audio devices that are connected but have no ALSA card. */
+  listSilentUsbAudio(): Promise<SilentUsbAudio[]> {
+    return listSilentUsbAudio(this.alsaRoot);
+  }
+
   async listOutputs(): Promise<PhysicalOutputView[]> {
     const outputs = await listPhysicalOutputs(this.alsaRoot);
     const rows = (db.prepare('SELECT * FROM snapclient_instances ORDER BY created_at ASC').all() as any[]).map(rowToInstance);
@@ -389,7 +396,9 @@ export class SnapclientInstanceService {
     } catch (err) {
       if (err instanceof ExecError) {
         const message = err.stderr.trim() || err.message;
-        const hint = /busy/i.test(message) ? ' Stop the instance that uses this output to test it.' : '';
+        const hint = err.errno === 'ENOENT'
+          ? '. Install alsa-utils (apt install alsa-utils), or update snapclient from this page, which installs it.'
+          : /busy/i.test(message) ? ' Stop the instance that uses this output to test it.' : '';
         throw new ToneError(`${message}${hint}`, pcm);
       }
       throw err;
