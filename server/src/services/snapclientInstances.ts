@@ -32,6 +32,7 @@ import {
   assertValidUnitName,
 } from '../platform/systemd';
 import { installPrivilegedFile } from '../platform/files';
+import { isAudioOutputDevice } from './snapclientOutputs';
 
 export interface SnapclientInstance {
   id: string;
@@ -307,12 +308,6 @@ export class SnapclientInstanceService {
     return systemdLogs(unit, 100);
   }
 
-  /** Returns true if the device is an audio output (not HDMI/SPDIF/DisplayPort). */
-  private isAudioOutputDevice(cardName: string, deviceName: string): boolean {
-    const nonOutput = /hdmi|displayport|vc4[.\-_]?hdmi|mai\s*pcm|s\/pdif|spdif|iec958|digital\s+output/i;
-    return !nonOutput.test(cardName) && !nonOutput.test(deviceName);
-  }
-
   async listAudioDevices(): Promise<AudioDevice[]> {
     // Run both sources in parallel: aplay -l and /proc/asound (readable without audio group)
     const [aplayDevices, procDevices] = await Promise.all([
@@ -331,7 +326,7 @@ export class SnapclientInstanceService {
     }
 
     // Return only real audio output devices (exclude HDMI, SPDIF, DisplayPort, etc.)
-    return merged.filter(d => this.isAudioOutputDevice(d.cardName, d.deviceName));
+    return merged.filter(d => isAudioOutputDevice(d.cardName, d.deviceName));
   }
 
   private async getDevicesViaAplay(): Promise<AudioDevice[]> {
