@@ -163,6 +163,7 @@ async function handleDelete() {
 async function handleControl(inst: SnapclientInstance, action: 'start' | 'stop' | 'restart') {
   try {
     await instanceStore.controlInstance(inst.id, action);
+    void loadDiagnostics();
   } catch (err: any) {
     const failedKey =
       action === 'start' ? 'clientDashboard.controlFailedStart' : action === 'stop' ? 'clientDashboard.controlFailedStop' : 'clientDashboard.controlFailedRestart';

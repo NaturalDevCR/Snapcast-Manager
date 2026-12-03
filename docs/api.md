@@ -952,8 +952,9 @@ between boots. `inUseBy` is `{ "id", "name" }` or `null`.
 
 ### `GET /api/snapclient-instances/diagnostics` — AUTH
 
-Read-only. Reads `/proc/asound` and `/proc/<pid>` only; runs no command and
-changes nothing on the host.
+Read-only. Reads `/proc/asound` and `/proc/<pid>` and asks systemd for each
+unit's active state (the same read the instance list does); changes nothing
+on the host.
 
 Hand-read. Response `{ "zones": ZoneDiagnosis[] }`. Fields: `id`, `name`,
 `savedOutput`, `outputPort`, `outputDev`, `pcm`, `serviceState`,
