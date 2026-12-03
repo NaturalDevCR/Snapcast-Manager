@@ -111,6 +111,11 @@ export function run(bin: string, args: string[], opts: RunOptions = {}): Promise
     // Always terminate stdin so a child that reads from it (e.g. `cat`)
     // doesn't hang forever when no input was provided.
     if (child.stdin) {
+      // A child that exits before reading all of its input makes the pending
+      // write fail with EPIPE. The child's exit status is already reported via
+      // the execFile callback (as ExecError), so swallow this stream error here;
+      // otherwise it is an unhandled 'error' event that crashes the server.
+      child.stdin.on('error', () => {});
       if (input !== undefined) {
         child.stdin.write(input);
       }
