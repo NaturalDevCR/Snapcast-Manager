@@ -312,3 +312,19 @@ test('migration 7: isApplied() returns true once the columns exist, so up() is n
 
   db.close();
 });
+
+test('migration 8 creates the unique port index, exempts legacy rows, and heals a DB that has the columns but no index', () => {
+  const newDb = new Database(':memory:');
+  runMigrations(newDb, migrations);
+  const ins = newDb.prepare("INSERT INTO snapclient_instances (id, name, soundcard, output_path, output_dev) VALUES (?, ?, 'x', ?, ?)");
+  ins.run('l1', 'l1', null, null);
+  ins.run('l2', 'l2', null, null);
+  ins.run('p1', 'p1', 'port', 0);
+  ins.run('p2', 'p2', 'port', 1);
+  assert.throws(() => ins.run('p3', 'p3', 'port', 0), (e: any) => e.code === 'SQLITE_CONSTRAINT_UNIQUE');
+
+  newDb.exec('DROP INDEX idx_snapclient_instances_output; DELETE FROM schema_migrations WHERE version = 8');
+  runMigrations(newDb, migrations);
+  assert.ok(newDb.prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_snapclient_instances_output'").get());
+  newDb.close();
+});

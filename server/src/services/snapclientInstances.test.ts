@@ -583,7 +583,15 @@ test('physical instance: unit runs the launcher with a preserved runtime directo
   assert.match(unit, /^RuntimeDirectory=snapclient-manager\/11111111-2222-3333-4444-555555555555$/m);
   assert.match(unit, /^RuntimeDirectoryPreserve=yes$/m);
   assert.match(unit, /^Restart=on-failure$/m);
+  assert.match(unit, /^SuccessExitStatus=143$/m);
+  assert.match(unit, /^RestartPreventExitStatus=2 3$/m);
   assert.doesNotMatch(unit, /\/usr\/bin\/snapclient/);
+});
+
+test('instance with undefined output fields is not physical (legacy unit)', () => {
+  const unit = buildServiceContent({ ...legacyInstance, outputPath: undefined, outputDev: undefined } as any);
+  assert.match(unit, /^ExecStart=\/usr\/bin\/snapclient \$SNAPCLIENT_OPTS$/m);
+  assert.doesNotMatch(unit, /SuccessExitStatus|RuntimeDirectory/);
 });
 
 function makeService(alsa: FakeAlsa, stateDir = mkdtempSync(path.join(os.tmpdir(), 'state-'))) {
@@ -672,6 +680,58 @@ test('createInstance() rejects a port already used by another instance', async (
   }
 });
 
+test('two concurrent creates for the same port: one wins, the other is an OutputSelectionError', async () => {
+  const alsa = twoDacs();
+  const { service } = makeService(alsa);
+  const calls: Call[] = [];
+  const restore = stubAllPlatformCalls(calls);
+  const before = (db.prepare('SELECT COUNT(*) AS n FROM snapclient_instances').get() as any).n;
+  let results: PromiseSettledResult<any>[] = [];
+  try {
+    const mk = () => service.createInstance({ name: uniqueName('zone'), host: '127.0.0.1', port: 1704, outputPath: PORT_B, outputDev: 0, confirmedTone: true });
+    results = await Promise.allSettled([mk(), mk()]);
+    const ok = results.filter(r => r.status === 'fulfilled') as PromiseFulfilledResult<any>[];
+    const bad = results.filter(r => r.status === 'rejected') as PromiseRejectedResult[];
+    assert.equal(ok.length, 1);
+    assert.equal(bad.length, 1);
+    assert.ok(bad[0].reason instanceof OutputSelectionError, String(bad[0].reason));
+    assert.match(bad[0].reason.message, /already used/);
+    assert.equal((db.prepare('SELECT COUNT(*) AS n FROM snapclient_instances').get() as any).n, before + 1);
+    // Only the winner wrote files.
+    assert.equal(calls.filter(c => c.kind === 'files.installPrivilegedFile' && c.args[0].endsWith('.service')).length, 1);
+  } finally {
+    for (const r of results) if (r.status === 'fulfilled') await service.deleteInstance(r.value.id);
+    restore();
+    alsa.cleanup();
+  }
+});
+
+test('updateInstance() onto a port taken meanwhile maps the unique index error to OutputSelectionError', async () => {
+  const alsa = twoDacs();
+  const { service } = makeService(alsa);
+  const restore = stubAllPlatformCalls([]);
+  try {
+    const a = await service.createInstance({ name: uniqueName('a'), host: '127.0.0.1', port: 1704, outputPath: PORT_A, outputDev: 0, confirmedTone: true });
+    const b = await service.createInstance({ name: uniqueName('b'), host: '127.0.0.1', port: 1704, soundcard: 'hw:CARD=Nope,DEV=0' });
+    // Simulate the race: the check passes, then another writer takes the port.
+    db.prepare('UPDATE snapclient_instances SET output_path=?, output_dev=0 WHERE id=?').run(PORT_B, a.id);
+    const realList = service.listOutputs.bind(service);
+    (service as any).listOutputs = async () => (await realList()).map(o => ({ ...o, inUseBy: null }));
+    try {
+      await assert.rejects(
+        service.updateInstance(b.id, { outputPath: PORT_B, outputDev: 0, confirmedTone: true }),
+        (e: any) => e instanceof OutputSelectionError && /already used/.test(e.message),
+      );
+    } finally {
+      await service.deleteInstance(a.id);
+      await service.deleteInstance(b.id);
+    }
+  } finally {
+    restore();
+    alsa.cleanup();
+  }
+});
+
 test('switching a legacy instance to a port keeps host_id and instance_num', async () => {
   const alsa = twoDacs();
   const { service } = makeService(alsa);
@@ -720,6 +780,30 @@ test('editing name/host of a physical instance needs no new confirmation and kee
   }
 });
 
+test('GET-then-PUT of whole objects: null port fields and soundcard are ignored', async () => {
+  const alsa = twoDacs();
+  const { service } = makeService(alsa);
+  const restore = stubAllPlatformCalls([]);
+  let ids: string[] = [];
+  try {
+    const legacy = await service.createInstance({ name: uniqueName('legacy'), host: '127.0.0.1', port: 1704, soundcard: 'hw:CARD=Nope,DEV=0' });
+    const phys = await service.createInstance({ name: uniqueName('phys'), host: '127.0.0.1', port: 1704, outputPath: PORT_A, outputDev: 0, confirmedTone: true });
+    ids = [legacy.id, phys.id];
+    const l = await service.updateInstance(legacy.id, { ...legacy, outputPath: null, outputDev: null } as any);
+    assert.equal(l?.soundcard, 'hw:CARD=Nope,DEV=0');
+    assert.equal(l?.outputPath, null);
+    const p = await service.updateInstance(phys.id, { ...phys, soundcard: 'hw:CARD=Other,DEV=0' } as any);
+    assert.equal(p?.outputPath, PORT_A);
+    assert.equal(p?.soundcard, phys.soundcard);
+    const p2 = await service.updateInstance(phys.id, { ...phys, outputPath: null, outputDev: null } as any);
+    assert.equal(p2?.outputPath, PORT_A);
+  } finally {
+    for (const id of ids) await service.deleteInstance(id);
+    restore();
+    alsa.cleanup();
+  }
+});
+
 test('legacy instance edits keep working without a port', async () => {
   const alsa = twoDacs();
   const { service } = makeService(alsa);
@@ -751,6 +835,51 @@ test('listOutputs() marks ports used by physical and legacy instances', async ()
   } finally {
     restore();
     alsa.cleanup();
+  }
+});
+
+test('listInstances() hides a last start recorded for a previous port', async () => {
+  const alsa = twoDacs();
+  const { service, stateDir } = makeService(alsa);
+  const restore = stubAllPlatformCalls([]);
+  try {
+    const inst = await service.createInstance({ name: uniqueName('zone'), host: '127.0.0.1', port: 1704, outputPath: PORT_B, outputDev: 0, confirmedTone: true });
+    mkdirSync(path.join(stateDir, inst.id), { recursive: true });
+    writeFileSync(path.join(stateDir, inst.id, 'state'), `status=running\npath=${PORT_A}\ndev=0\npcm=hw:1,0\nat=2026-12-02T14:32:00Z\n`);
+    assert.equal((await service.listInstances()).find(x => x.id === inst.id)!.lastStart, null);
+    // The twin -usbv2- name of the current port is still the same port.
+    writeFileSync(path.join(stateDir, inst.id, 'state'), `status=running\npath=${PORT_B.replace('-usb-', '-usbv2-')}\ndev=0\npcm=hw:2,0\nat=2026-12-02T14:32:00Z\n`);
+    assert.equal((await service.listInstances()).find(x => x.id === inst.id)!.lastStart?.pcm, 'hw:2,0');
+    await service.deleteInstance(inst.id);
+  } finally {
+    restore();
+    alsa.cleanup();
+    rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
+test('listOutputs() recognises legacy numeric and plughw soundcard names', async () => {
+  const forms: Array<[string, string]> = [
+    ['hw:2,0', PORT_B],
+    ['plughw:2,0', PORT_B],
+    ['plughw:CARD=A_1,DEV=0', PORT_B],
+    ['hw:A_1,0', PORT_B],
+  ];
+  for (const [soundcard, port] of forms) {
+    const alsa = twoDacs();
+    const { service } = makeService(alsa);
+    const restore = stubAllPlatformCalls([]);
+    let legacyId: string | null = null;
+    try {
+      const legacy = await service.createInstance({ name: uniqueName('legacy'), host: '127.0.0.1', port: 1704, soundcard });
+      legacyId = legacy.id;
+      const out = (await service.listOutputs()).find(o => o.path === port)!;
+      assert.deepEqual(out.inUseBy, { id: legacy.id, name: legacy.name }, soundcard);
+    } finally {
+      if (legacyId) await service.deleteInstance(legacyId);
+      restore();
+      alsa.cleanup();
+    }
   }
 });
 

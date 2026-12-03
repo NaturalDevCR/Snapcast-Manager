@@ -113,7 +113,8 @@ async function snapclientPids(root: string): Promise<Map<string, number>> {
   return pids;
 }
 
-const HW_NAME = /^(?:plug)?hw:(?:CARD=)?([^,]+),(?:DEV=)?(\d+)$/;
+/** hw:/plughw: names: hw:CARD=<id>,DEV=<n>, hw:<id>,<n>, hw:<n>,<n>. Group 1 is the card id or number. */
+export const HW_NAME = /^(?:plug)?hw:(?:CARD=)?([^,]+),(?:DEV=)?(\d+)$/;
 
 type Resolved = { card: number; dev: number } | null | 'unverifiable';
 
