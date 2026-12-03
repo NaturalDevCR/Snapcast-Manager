@@ -37,7 +37,7 @@ const tmpDbPath = path.join(os.tmpdir(), `snapclientinstances-test-${process.pid
 process.env.DB_PATH = tmpDbPath;
 process.env.NODE_ENV = 'test';
 
-import { snapclientInstanceService, SnapclientInstanceService, OutputSelectionError, buildEnvContent, buildServiceContent } from '../services/snapclientInstances';
+import { snapclientInstanceService, SnapclientInstanceService, OutputSelectionError, ToneError, buildEnvContent, buildServiceContent } from '../services/snapclientInstances';
 import { FakeAlsa } from '../test-support/fakeAlsa';
 import { LAUNCHER_PATH } from '../services/snapclientOutputs';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'fs';
@@ -779,5 +779,118 @@ test('listInstances() reports last start, port label and mixer card', async () =
     restore();
     alsa.cleanup();
     rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
+// The tone must use the launcher's own resolution, so `sh` runs for real
+// against the fake tree; only `aplay` is stubbed.
+function stubAplay(calls: Call[], result: { stderr?: string; fail?: boolean } = {}): () => void {
+  const realRun = execModule.run;
+  return stubModuleFn(execModule, 'run', async (bin: string, args: string[], opts: any) => {
+    if (bin !== 'aplay') return realRun(bin, args, opts);
+    calls.push({ kind: 'exec.run', args: [bin, args, opts] });
+    if (result.fail) throw new execModule.ExecError('aplay', args, 1, '', result.stderr ?? '');
+    return { stdout: '', stderr: '' };
+  });
+}
+
+test('testOutputTone() plays on the PCM the launcher resolves, with the tone samples', async () => {
+  const alsa = twoDacs();
+  const { service } = makeService(alsa);
+  const calls: Call[] = [];
+  const restore = stubAplay(calls);
+  try {
+    const result = await service.testOutputTone(PORT_B, 0);
+    assert.deepEqual(result, { pcm: 'hw:2,0' });
+    const [bin, args, opts] = calls[0].args;
+    assert.equal(bin, 'aplay');
+    assert.deepEqual(args, ['-q', '-t', 'raw', '-D', 'hw:2,0', '-f', 'S16_LE', '-r', '48000', '-c', '2', '-']);
+    assert.ok(Buffer.isBuffer(opts.input));
+    assert.equal(opts.input.length, 48000 * 2 * 2);
+    assert.equal(opts.timeoutMs, 10_000);
+  } finally {
+    restore();
+    alsa.cleanup();
+  }
+});
+
+test('testOutputTone() follows the port after the card number changes', async () => {
+  const alsa = twoDacs();
+  const { service } = makeService(alsa);
+  const calls: Call[] = [];
+  const restore = stubAplay(calls);
+  try {
+    alsa.removeCard(2).addCard({ number: 0, id: 'A_1', name: APPLE, playback: [{ device: 0, name: 'USB Audio' }] }).link(PORT_B, 0);
+    assert.deepEqual(await service.testOutputTone(PORT_B, 0), { pcm: 'hw:0,0' });
+  } finally {
+    restore();
+    alsa.cleanup();
+  }
+});
+
+test('testOutputTone() names the missing port and never plays elsewhere', async () => {
+  const alsa = twoDacs();
+  const { service } = makeService(alsa);
+  const calls: Call[] = [];
+  const restore = stubAplay(calls);
+  try {
+    await assert.rejects(service.testOutputTone('pci-0000:00:14.0-usb-0:9.9:1.0', 0), (err: any) => {
+      assert.ok(err instanceof ToneError);
+      assert.match(err.message, /USB 9\.9/);
+      assert.match(err.message, /not connected/);
+      return true;
+    });
+    await assert.rejects(service.testOutputTone('../controlC1', 0), ToneError);
+    assert.equal(calls.length, 0);
+  } finally {
+    restore();
+    alsa.cleanup();
+  }
+});
+
+test('busy device: aplay error is shown with a hint', async () => {
+  const alsa = twoDacs();
+  const { service } = makeService(alsa);
+  const restore = stubAplay([], { fail: true, stderr: 'aplay: main:831: audio open error: Device or resource busy' });
+  try {
+    await assert.rejects(service.testOutputTone(PORT_A, 0), (err: any) => {
+      assert.ok(err instanceof ToneError);
+      assert.equal(err.pcm, 'hw:1,0');
+      assert.match(err.message, /Device or resource busy/);
+      assert.match(err.message, /stop the instance/i);
+      return true;
+    });
+  } finally {
+    restore();
+    alsa.cleanup();
+  }
+});
+
+test('testInstanceTone(): physical instance uses the launcher, legacy uses its saved name', async () => {
+  const alsa = twoDacs();
+  const { service } = makeService(alsa);
+  const platform = stubAllPlatformCalls([]);
+  let physicalId = '';
+  let legacyId = '';
+  try {
+    physicalId = (await service.createInstance({ name: uniqueName('zone'), host: '127.0.0.1', port: 1704, outputPath: PORT_A, outputDev: 0, confirmedTone: true })).id;
+    legacyId = (await service.createInstance({ name: uniqueName('legacy'), host: '127.0.0.1', port: 1704, soundcard: 'hw:CARD=A_1,DEV=0' })).id;
+  } finally {
+    platform();
+  }
+  const calls: Call[] = [];
+  const restore = stubAplay(calls);
+  try {
+    assert.deepEqual(await service.testInstanceTone(physicalId), { pcm: 'hw:1,0' });
+    assert.deepEqual(await service.testInstanceTone(legacyId), { pcm: 'hw:CARD=A_1,DEV=0' });
+    assert.equal(await service.testInstanceTone('no-such-id'), null);
+    assert.deepEqual(calls.map(c => c.args[1][4]), ['hw:1,0', 'hw:CARD=A_1,DEV=0']);
+  } finally {
+    restore();
+    const cleanupStubs = stubAllPlatformCalls([]);
+    await service.deleteInstance(physicalId);
+    await service.deleteInstance(legacyId);
+    cleanupStubs();
+    alsa.cleanup();
   }
 });

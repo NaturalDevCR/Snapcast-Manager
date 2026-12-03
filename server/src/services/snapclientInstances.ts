@@ -23,7 +23,7 @@
 
 import { randomUUID } from 'crypto';
 import db from '../database';
-import { run, needsSudo } from '../platform/exec';
+import { run, needsSudo, ExecError } from '../platform/exec';
 import {
   control as systemdControl,
   activeState,
@@ -33,6 +33,7 @@ import {
 } from '../platform/systemd';
 import { installPrivilegedFile } from '../platform/files';
 import {
+  buildToneSamples,
   canonicalOutputPath,
   cardNumberForId,
   cardNumberForPath,
@@ -43,6 +44,7 @@ import {
   listPhysicalOutputs,
   portLabel,
   readLaunchState,
+  TONE,
   type LastStart,
   type PhysicalOutput,
 } from './snapclientOutputs';
@@ -88,6 +90,14 @@ export class OutputSelectionError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'OutputSelectionError';
+  }
+}
+
+/** A test tone that could not play; `pcm` is set once the output resolved. */
+export class ToneError extends Error {
+  constructor(message: string, readonly pcm: string | null = null) {
+    super(message);
+    this.name = 'ToneError';
   }
 }
 
@@ -305,6 +315,67 @@ export class SnapclientInstanceService {
   private getRow(id: string): any | null {
     const row = db.prepare('SELECT * FROM snapclient_instances WHERE id = ?').get(id);
     return row ?? null;
+  }
+
+  /** hw:N,D for a port, resolved by the same launcher snapclient uses. */
+  private async resolvePcm(outputPath: string, outputDev: number): Promise<string> {
+    try {
+      const { stdout } = await run('sh', [LAUNCHER_PATH, '--resolve'], {
+        timeoutMs: 5_000,
+        env: {
+          SNAPCLIENT_OUTPUT_PATH: outputPath,
+          SNAPCLIENT_OUTPUT_DEV: String(outputDev),
+          SNAPCLIENT_LAUNCH_ROOT: this.alsaRoot === '/' ? '' : this.alsaRoot,
+          RUNTIME_DIRECTORY: '',
+        },
+      });
+      return stdout.trim();
+    } catch (err) {
+      if (err instanceof ExecError) {
+        const reason = err.stderr.replace(/^snapclient-launch: /gm, '').trim() || err.message;
+        throw new ToneError(`${portLabel(outputPath)}: ${reason}`);
+      }
+      throw err;
+    }
+  }
+
+  private async playTone(pcm: string): Promise<void> {
+    try {
+      await run(
+        'aplay',
+        ['-q', '-t', 'raw', '-D', pcm, '-f', 'S16_LE', '-r', String(TONE.sampleRate), '-c', String(TONE.channels), '-'],
+        { input: buildToneSamples(), timeoutMs: 10_000 },
+      );
+    } catch (err) {
+      if (err instanceof ExecError) {
+        const message = err.stderr.trim() || err.message;
+        const hint = /busy/i.test(message) ? ' Stop the instance that uses this output to test it.' : '';
+        throw new ToneError(`${message}${hint}`, pcm);
+      }
+      throw err;
+    }
+  }
+
+  /** Tone on an instance's own output. `null` if the instance does not exist. */
+  async testInstanceTone(id: string): Promise<{ pcm: string } | null> {
+    const row = this.getRow(id);
+    if (!row) return null;
+    const instance = rowToInstance(row);
+    const pcm = isPhysical(instance)
+      ? await this.resolvePcm(instance.outputPath, instance.outputDev)
+      : instance.soundcard;
+    await this.playTone(pcm);
+    return { pcm };
+  }
+
+  /** Tone on a port before saving it. Only plain by-path names are accepted. */
+  async testOutputTone(outputPath: string, outputDev: number): Promise<{ pcm: string }> {
+    if (!isValidOutputPath(outputPath) || !Number.isInteger(outputDev) || outputDev < 0) {
+      throw new ToneError('Invalid output port.');
+    }
+    const pcm = await this.resolvePcm(canonicalOutputPath(outputPath), outputDev);
+    await this.playTone(pcm);
+    return { pcm };
   }
 
   /** Best-effort `mkdir -p ENV_DIR`, sudo-prefixed via argv when needed. */

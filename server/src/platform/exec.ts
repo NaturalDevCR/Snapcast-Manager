@@ -26,7 +26,7 @@ export interface RunOptions {
   /** Max combined stdout/stderr bytes before the child is killed. Default 10 MiB. */
   maxBuffer?: number;
   /** Optional data written to the child's stdin, then stdin is closed (EOF). */
-  input?: string;
+  input?: string | Buffer;
   /**
    * Extra environment variables for the child process, MERGED on top of the
    * current process's own `process.env` (never a wholesale replacement --
