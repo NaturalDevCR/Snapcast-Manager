@@ -11,6 +11,7 @@ import snapshotRouter from './routes/snapshot';
 import snapcastRouter from './routes/snapcast';
 import watchdogRouter, { watchdogService } from './routes/watchdog';
 import snapclientInstancesRouter from './routes/snapclientInstances';
+import alsaMixerRouter from './routes/alsaMixer';
 import toolsRouter from './routes/tools';
 import pipeSourcesRouter from './routes/pipeSources';
 import eventsRouter from './routes/events';
@@ -119,6 +120,7 @@ app.use('/api/snapshots', snapshotRouter);
 app.use('/api/snapcast', snapcastRouter);
 app.use('/api/watchdog', watchdogRouter);
 app.use('/api/snapclient-instances', snapclientInstancesRouter);
+app.use('/api/alsa-mixer', alsaMixerRouter);
 app.use('/api/tools', toolsRouter);
 app.use('/api/pipe-sources', pipeSourcesRouter);
 app.use('/api/radio-pipes', pipeSourcesRouter); // backwards compat alias

@@ -5,13 +5,11 @@ import { validate, ValidatedRequest } from '../middleware/validate';
 import {
   controlSnapclientInstanceParamsSchema,
   createSnapclientInstanceBodySchema,
-  setAlsaVolumeBodySchema,
   testOutputToneBodySchema,
 } from '../schemas/snapclientInstances';
 import type {
   ControlSnapclientInstanceParams,
   CreateSnapclientInstanceInput,
-  SetAlsaVolumeInput,
   TestOutputToneInput,
 } from '@shared/snapclientInstances';
 
@@ -123,30 +121,6 @@ router.delete('/:id', async (req: Request, res: Response) => {
     const deleted = await snapclientInstanceService.deleteInstance(req.params.id);
     if (!deleted) return res.status(404).json({ error: 'Instance not found' });
     res.json({ message: 'Instance deleted' });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// ── ALSA mixer endpoints — must be before /:id/:action to avoid route collision ──
-
-// GET /snapclient-instances/alsa/:cardId  — list playback controls + current %
-router.get('/alsa/:cardId', async (req: Request, res: Response) => {
-  try {
-    const controls = await snapclientInstanceService.listAlsaControls(req.params.cardId);
-    res.json({ controls });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// POST /snapclient-instances/alsa/:cardId  — set volume and persist
-// body: { control: string, percent: number }
-router.post('/alsa/:cardId', validate({ body: setAlsaVolumeBodySchema }), async (req: Request, res: Response) => {
-  try {
-    const { control, percent } = (req as ValidatedRequest<SetAlsaVolumeInput>).validated.body;
-    await snapclientInstanceService.setAlsaVolume(req.params.cardId, control, percent);
-    res.json({ ok: true });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }

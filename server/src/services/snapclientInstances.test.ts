@@ -473,51 +473,6 @@ test('listAudioDevices() calls run("aplay", ["-l"]) and run("cat", [...]) via ar
   }
 });
 
-test('listAlsaControls() rejects an invalid cardId without calling run() at all', async () => {
-  const calls: Call[] = [];
-  const restoreRun = stubModuleFn(execModule, 'run', async (bin: string, args: string[]) => {
-    calls.push({ kind: 'exec.run', args: [bin, args] });
-    return { stdout: '', stderr: '' };
-  });
-  try {
-    const result = await snapclientInstanceService.listAlsaControls('; rm -rf / #');
-    assert.deepEqual(result, []);
-    assert.equal(calls.length, 0);
-  } finally {
-    restoreRun();
-  }
-});
-
-test('setAlsaVolume() calls amixer via argv with the raw (unquoted, since no shell) controlName', async () => {
-  const calls: Call[] = [];
-  const restoreRun = stubModuleFn(execModule, 'run', async (bin: string, args: string[]) => {
-    calls.push({ kind: 'exec.run', args: [bin, args] });
-    return { stdout: '', stderr: '' };
-  });
-  try {
-    await snapclientInstanceService.setAlsaVolume('PCH', 'Master', 75);
-    const amixerCalls = calls.filter(c => c.args[0] === 'amixer');
-    assert.equal(amixerCalls.length, 1);
-    assert.deepEqual(amixerCalls[0].args[1], ['-D', 'hw:CARD=PCH', 'sset', 'Master', '75%']);
-  } finally {
-    restoreRun();
-  }
-});
-
-test('setAlsaVolume() rejects an invalid controlName without calling run()', async () => {
-  const calls: Call[] = [];
-  const restoreRun = stubModuleFn(execModule, 'run', async (bin: string, args: string[]) => {
-    calls.push({ kind: 'exec.run', args: [bin, args] });
-    return { stdout: '', stderr: '' };
-  });
-  try {
-    await assert.rejects(() => snapclientInstanceService.setAlsaVolume('PCH', '; rm -rf / #', 50));
-    assert.equal(calls.length, 0);
-  } finally {
-    restoreRun();
-  }
-});
-
 test('postInstallSetup() calls systemd.control() for the fixed snapclient.service unit, never a template string', async () => {
   const calls: Call[] = [];
   const restore = stubAllPlatformCalls(calls);

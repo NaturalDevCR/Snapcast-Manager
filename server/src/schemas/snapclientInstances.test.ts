@@ -10,7 +10,6 @@ import assert from 'node:assert/strict';
 import {
   controlSnapclientInstanceParamsSchema,
   createSnapclientInstanceBodySchema,
-  setAlsaVolumeBodySchema,
 } from './snapclientInstances';
 
 // ---- POST / (create instance) ----
@@ -58,14 +57,6 @@ test('createSnapclientInstanceBodySchema passes hostId through untouched when pr
   const withoutHostId = createSnapclientInstanceBodySchema.safeParse({ name: 'K', soundcard: 'hw:0' });
   assert.equal(withoutHostId.success, true);
   if (withoutHostId.success) assert.equal(withoutHostId.data.hostId, undefined);
-});
-
-// ---- POST /alsa/:cardId ----
-
-test('setAlsaVolumeBodySchema requires control to be a string and percent to be a number', () => {
-  assert.equal(setAlsaVolumeBodySchema.safeParse({ control: 'Master', percent: '50' }).success, false, 'percent as a string must be rejected, matching `typeof percent !== "number"`');
-  assert.equal(setAlsaVolumeBodySchema.safeParse({ control: 5, percent: 50 }).success, false, 'control as a number must be rejected, matching `typeof control !== "string"`');
-  assert.equal(setAlsaVolumeBodySchema.safeParse({ control: 'Master', percent: 50 }).success, true);
 });
 
 // ---- POST /:id/:action ----
