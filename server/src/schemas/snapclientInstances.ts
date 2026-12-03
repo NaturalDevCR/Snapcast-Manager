@@ -18,24 +18,30 @@ import type {
   ControlSnapclientInstanceParams,
   CreateSnapclientInstanceInput,
   SetAlsaVolumeInput,
+  TestOutputToneInput,
 } from '@shared/snapclientInstances';
 
 // ---- POST /api/snapclient-instances ----
 //
-// Pre-migration: `if (!name || !soundcard) return 400 'name and soundcard
-// are required'`, then `host: host || '127.0.0.1'`, `port: port || 1704`
-// (an explicit falsy port, e.g. 0, also falls back -- preserved exactly),
-// `hostId` passed through untouched. No trimming, no type coercion beyond
-// truthiness existed for `name`/`soundcard` -- `z.string().min(1)` is a
-// disclosed tightening (a non-string value is now rejected instead of
-// silently accepted) matching schemas/pipeSources.ts's policy.
-export const createSnapclientInstanceBodySchema: z.ZodSchema<CreateSnapclientInstanceInput> = z
+// An output is either a physical port (outputPath + outputDev; the UI's
+// only option, see docs/superpowers/specs/2026-12-02-physical-output-paths-design.md)
+// or a legacy ALSA name (`soundcard`), still accepted for API clients.
+// Port validation, the tone confirmation and "in use" checks happen in
+// the service (OutputSelectionError -> 400). host/port defaults are
+// unchanged: an explicit falsy port, e.g. 0, also falls back.
+export const createSnapclientInstanceBodySchema = z
   .object({
-    name: z.string().min(1, 'name and soundcard are required'),
+    name: z.string().min(1, 'name and an output are required'),
     host: z.string().optional(),
     port: z.number().optional(),
-    soundcard: z.string().min(1, 'name and soundcard are required'),
+    soundcard: z.string().min(1).optional(),
+    outputPath: z.string().min(1).optional(),
+    outputDev: z.number().int().min(0).optional(),
+    confirmedTone: z.boolean().optional(),
     hostId: z.string().optional(),
+  })
+  .refine(raw => (raw.outputPath !== undefined ? raw.outputDev !== undefined : raw.soundcard !== undefined), {
+    message: 'name and an output are required',
   })
   .transform(
     (raw): CreateSnapclientInstanceInput => ({
@@ -43,9 +49,18 @@ export const createSnapclientInstanceBodySchema: z.ZodSchema<CreateSnapclientIns
       host: raw.host || '127.0.0.1',
       port: raw.port || 1704,
       soundcard: raw.soundcard,
+      outputPath: raw.outputPath,
+      outputDev: raw.outputDev,
+      confirmedTone: raw.confirmedTone,
       hostId: raw.hostId,
     })
-  ) as unknown as z.ZodSchema<CreateSnapclientInstanceInput>; // Task 5 replaces this schema; the cast keeps validate()'s input==output typing happy meanwhile
+  );
+
+// ---- POST /api/snapclient-instances/outputs/tone ----
+export const testOutputToneBodySchema: z.ZodSchema<TestOutputToneInput> = z.object({
+  outputPath: z.string().min(1),
+  outputDev: z.number().int().min(0),
+});
 
 // ---- POST /api/snapclient-instances/alsa/:cardId ----
 export const setAlsaVolumeBodySchema: z.ZodSchema<SetAlsaVolumeInput> = z.object({
