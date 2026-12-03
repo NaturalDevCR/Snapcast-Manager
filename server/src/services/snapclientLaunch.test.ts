@@ -248,3 +248,20 @@ test('port unplugged while running: snapclient stopped, exit 6', async () => {
     cleanup(s);
   }
 });
+
+test('snapclient exit codes that systemd reads as "do not restart" or "clean stop" become 1', async () => {
+  // RestartPreventExitStatus=2 3 and SuccessExitStatus=143 are meant for the
+  // launcher's own codes, so snapclient's own 2, 3 or 143 must not reach systemd.
+  for (const [code, expected] of [[2, 1], [3, 1], [143, 1], [7, 7], [0, 0]] as const) {
+    const s = sandbox();
+    try {
+      writeFileSync(s.fakeBin, `#!/bin/sh\nexit ${code}\n`);
+      s.alsa.addCard({ number: 1, ...APPLE }).link(USB, 1);
+      const r = await start(s, { SNAPCLIENT_OUTPUT_PATH: USB, SNAPCLIENT_OUTPUT_DEV: '0' }).done;
+      assert.equal(r.code, expected, `snapclient exit ${code}`);
+      assert.equal(state(s).status, 'exited');
+    } finally {
+      cleanup(s);
+    }
+  }
+});

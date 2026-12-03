@@ -85,8 +85,10 @@ find_link() {
   return 1
 }
 
+# Returns 2 when the link vanished between find_link and readlink (unplug
+# or udev re-link), 1 when it does not point at a controlC<N>.
 card_of() {
-  target=$(readlink "$1") || return 1
+  target=$(readlink "$1") || return 2
   base=${target##*/}
   case "$base" in
     controlC*) n=${base#controlC} ;;
@@ -107,7 +109,12 @@ resolve() {
     sleep 1
     waited=$((waited + 1))
   done
-  CARD=$(card_of "$link") || fail 3 invalid "$link does not point at an ALSA control device"
+  CARD=$(card_of "$link")
+  case $? in
+    0) ;;
+    2) fail 5 missing "output port $OUTPUT_PATH disappeared while resolving" ;;
+    *) fail 3 invalid "$link does not point at an ALSA control device" ;;
+  esac
   info="$ASOUND_DIR/card$CARD/pcm${OUTPUT_DEV}p/info"
   if [ ! -f "$info" ] || ! grep -q '^stream: PLAYBACK' "$info"; then
     fail 4 not-playback "card $CARD has no playback PCM $OUTPUT_DEV"
@@ -166,4 +173,9 @@ done
 wait "$child"
 rc=$?
 write_state exited "$PCM"
+# The unit uses RestartPreventExitStatus=2 3 and SuccessExitStatus=143 for
+# the launcher's own codes; snapclient's own 2, 3 or 143 must still restart.
+case "$rc" in
+  2|3|143) rc=1 ;;
+esac
 exit "$rc"
