@@ -894,3 +894,25 @@ test('testInstanceTone(): physical instance uses the launcher, legacy uses its s
     alsa.cleanup();
   }
 });
+
+test('diagnoseZones(): reports the resolved PCM and the unit state of each instance', async () => {
+  const alsa = twoDacs();
+  const { service } = makeService(alsa);
+  const restore = stubAllPlatformCalls([]);
+  let id = '';
+  try {
+    const inst = await service.createInstance({
+      name: uniqueName('diag'), host: '127.0.0.1', port: 1704, outputPath: PORT_A, outputDev: 0, confirmedTone: true,
+    });
+    id = inst.id;
+    const zones = await service.diagnoseZones();
+    const z = zones.find(d => d.id === id)!;
+    assert.equal(z.pcm, 'hw:1,0');
+    assert.equal(z.serviceState, 'inactive');
+    assert.equal(z.state, 'stopped');
+  } finally {
+    if (id) await service.deleteInstance(id);
+    restore();
+    alsa.cleanup();
+  }
+});

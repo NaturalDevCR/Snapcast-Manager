@@ -168,3 +168,14 @@ test('PUT /:id maps OutputSelectionError to 400', async () => {
     restore();
   }
 });
+
+test('GET /diagnostics returns the zones', async () => {
+  const restore = stub('diagnoseZones', async () => [{ id: 'z1', name: 'Spa', state: 'idle', warnings: [] }]);
+  try {
+    const r = await call('GET', '/diagnostics');
+    assert.equal(r.status, 200);
+    assert.equal(r.body.zones[0].state, 'idle');
+  } finally {
+    restore();
+  }
+});

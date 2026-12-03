@@ -47,6 +47,15 @@ router.get('/outputs', async (_req: Request, res: Response) => {
   }
 });
 
+// Read-only: the PCM each zone uses now and which process holds it.
+router.get('/diagnostics', async (_req: Request, res: Response) => {
+  try {
+    res.json({ zones: await snapclientInstanceService.diagnoseZones() });
+  } catch (err: any) {
+    sendError(res, err);
+  }
+});
+
 // Test tone on a port before saving it.
 router.post('/outputs/tone', validate({ body: testOutputToneBodySchema }), async (req: Request, res: Response) => {
   try {

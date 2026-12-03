@@ -117,3 +117,26 @@ export interface ControlSnapclientInstanceParams {
   id: string;
   action: SnapclientControlAction;
 }
+
+/** As returned by GET /api/snapclient-instances/diagnostics (read-only). */
+export type ZoneState = 'playing' | 'idle' | 'stopped' | 'missing' | 'unverifiable';
+
+export type ZoneWarning =
+  | { kind: 'shared-pcm'; pcm: string; others: { id: string; name: string }[] }
+  | { kind: 'foreign-holder'; pid: number; process: string | null; instanceName: string | null }
+  | { kind: 'duplicate-client'; hostId: string; instanceNum: number; server: string; others: { id: string; name: string }[] };
+
+export interface ZoneDiagnosis {
+  id: string;
+  name: string;
+  savedOutput: string;
+  outputPort: string | null;
+  outputDev: number | null;
+  pcm: string | null;
+  serviceState: string;
+  snapclientPid: number | null;
+  holder: { pid: number | null; process: string | null; instanceId: string | null; instanceName: string | null } | null;
+  stream: { format: string | null; rate: number | null; channels: number | null } | null;
+  state: ZoneState;
+  warnings: ZoneWarning[];
+}

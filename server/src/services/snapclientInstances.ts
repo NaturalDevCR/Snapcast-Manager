@@ -48,6 +48,7 @@ import {
   type LastStart,
   type PhysicalOutput,
 } from './snapclientOutputs';
+import { diagnoseZones as buildDiagnosis, type ZoneDiagnosis } from './snapclientDiagnostics';
 
 export interface SnapclientInstance {
   id: string;
@@ -213,6 +214,15 @@ export class SnapclientInstanceService {
     private readonly alsaRoot = '/',
     private readonly stateDir = LAUNCH_STATE_DIR,
   ) {}
+
+  /** Read-only: the PCM each zone uses now and who holds it. */
+  async diagnoseZones(): Promise<ZoneDiagnosis[]> {
+    const rows = (db.prepare('SELECT * FROM snapclient_instances ORDER BY created_at ASC').all() as any[]).map(rowToInstance);
+    const zones = await Promise.all(
+      rows.map(async r => ({ ...r, status: (await this.getInstanceStatus(r.id)) ?? 'unknown' })),
+    );
+    return buildDiagnosis(zones, this.alsaRoot);
+  }
 
   /** Physical ports with the instance using each one, if any. */
   async listOutputs(): Promise<PhysicalOutputView[]> {
