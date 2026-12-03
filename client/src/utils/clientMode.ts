@@ -16,8 +16,10 @@ type Query = Record<string, unknown>;
 type RedirectTarget = string | { path: string; query: Record<string, string> };
 
 // Pages that make sense on a client-only install. Anything else is a
-// server page and goes to /client.
-const CLIENT_MODE_PATHS = new Set(['/client', '/logs', '/security', '/onboarding']);
+// server page and goes to /client, including /onboarding: its wizard
+// installs snapserver and adds a stream, which a client-only install has
+// no use for. Setup sends every new install there.
+const CLIENT_MODE_PATHS = new Set(['/client', '/logs', '/security']);
 
 function isClientRoute(path: string, query: Query): boolean {
   return path.startsWith('/client') || (path === '/logs' && query.filter === 'snapclient');

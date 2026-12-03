@@ -8,6 +8,7 @@
 // use; listing here is for display and validation.
 import { promises as fs } from 'fs';
 import * as path from 'path';
+import type { SilentUsbAudio } from '@shared/snapclientInstances';
 
 export const LAUNCHER_PATH = path.join(__dirname, '../../scripts/snapclient-launch.sh');
 export const LAUNCH_STATE_DIR = '/run/snapclient-manager';
@@ -186,6 +187,66 @@ export async function listPhysicalOutputs(root = '/'): Promise<PhysicalOutput[]>
     }
   }
   return outputs.sort((a, b) => a.path.localeCompare(b.path) || a.device - b.device);
+}
+
+// Adapters that hide their audio interfaces until something is plugged
+// into the jack. Without a plug they enumerate as HID only.
+const JACK_SENSING_ADAPTERS = new Set(['05ac:110a']);
+const USB_AUDIO_CLASS = '01';
+
+async function readSysValue(file: string): Promise<string | null> {
+  try {
+    return (await fs.readFile(file, 'utf8')).trim();
+  } catch {
+    return null;
+  }
+}
+
+async function exists(p: string): Promise<boolean> {
+  try {
+    await fs.access(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * USB audio devices that are connected but have no ALSA card, so
+ * listPhysicalOutputs() cannot show them. Read-only, from sysfs.
+ */
+export async function listSilentUsbAudio(root = '/'): Promise<SilentUsbAudio[]> {
+  const dir = path.join(root, 'sys/bus/usb/devices');
+  let names: string[];
+  try {
+    names = await fs.readdir(dir);
+  } catch {
+    return [];
+  }
+  const found: SilentUsbAudio[] = [];
+  // Devices are <bus>-<port path>; interfaces add :<config>.<iface>.
+  for (const name of names.filter(n => /^\d+-[\d.]+$/.test(n)).sort()) {
+    const vendor = await readSysValue(path.join(dir, name, 'idVendor'));
+    const productId = await readSysValue(path.join(dir, name, 'idProduct'));
+    if (!vendor || !productId) continue;
+    let hasAudio = false;
+    let hasCard = false;
+    for (const iface of names.filter(n => n.startsWith(`${name}:`))) {
+      if ((await readSysValue(path.join(dir, iface, 'bInterfaceClass'))) !== USB_AUDIO_CLASS) continue;
+      hasAudio = true;
+      if (await exists(path.join(dir, iface, 'sound'))) hasCard = true;
+    }
+    let reason: SilentUsbAudio['reason'] | null = null;
+    if (!hasAudio && JACK_SENSING_ADAPTERS.has(`${vendor}:${productId}`)) reason = 'no-plug';
+    else if (hasAudio && !hasCard) reason = 'no-driver';
+    if (!reason) continue;
+    found.push({
+      port: `USB ${name.slice(name.indexOf('-') + 1)}`,
+      product: (await readSysValue(path.join(dir, name, 'product'))) || `${vendor}:${productId}`,
+      reason,
+    });
+  }
+  return found;
 }
 
 export function parseLaunchState(text: string): LastStart | null {

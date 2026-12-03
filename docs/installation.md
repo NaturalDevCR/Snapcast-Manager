@@ -30,7 +30,8 @@ the installer does, not *why* it's structured that way.
 - **Privileges**: root, or a user that can `sudo`. If neither is available,
   the installer exits immediately with an error.
 - **Tools installed automatically if missing**: `curl`, `ffmpeg`,
-  `lsb-release`, and `build-essential` (needed to compile the
+  `lsb-release`, `alsa-utils` (`aplay`, `amixer`, `alsamixer` for
+  snapclient instances), and `build-essential` (needed to compile the
   `better-sqlite3` native module). On the remote/curl-piped install path,
   `wget` and `unzip` are also installed if missing (needed to fetch and
   extract the release archive).
@@ -140,7 +141,7 @@ twice.
 
 ### Checking system requirements
 
-Checks for `curl`, `ffmpeg`, `lsb-release`, `make`/`build-essential` (needed
+Checks for `curl`, `ffmpeg`, `lsb-release`, `alsa-utils`, `make`/`build-essential` (needed
 for `better-sqlite3`'s native compilation step), and Node.js. If Node.js is
 missing, it offers Node 22 via NodeSource. If a different version is already
 present, it's left alone — the script only reports what it detected.

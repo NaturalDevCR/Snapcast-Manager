@@ -11,6 +11,7 @@ import {
   cardNumberForPath,
   isValidOutputPath,
   listPhysicalOutputs,
+  listSilentUsbAudio,
   parseLaunchState,
   portLabel,
   readLaunchState,
@@ -161,4 +162,59 @@ test('buildToneSamples(): 1 s stereo S16LE, -24 dBFS peak, 700 Hz, faded ends', 
   let crossings = 0;
   for (let i = 1; i < frames; i++) if ((left[i - 1] < 0) !== (left[i] < 0)) crossings++;
   assert.ok(Math.abs(crossings - 2 * TONE.frequency) <= 4, `crossings ${crossings}`);
+});
+
+// /sys/bus/usb/devices as udev and snd-usb-audio leave it: one entry per
+// device and one per interface (<dev>:<config>.<iface>).
+function fakeUsb(devices: { name: string; vendor: string; product: string; label: string; ifaces: { cls: string; sound?: boolean }[] }[]): string {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'usb-'));
+  const dir = path.join(root, 'sys/bus/usb/devices');
+  mkdirSync(dir, { recursive: true });
+  mkdirSync(path.join(dir, 'usb1'));
+  writeFileSync(path.join(dir, 'usb1', 'idVendor'), '1d6b\n');
+  for (const d of devices) {
+    mkdirSync(path.join(dir, d.name));
+    writeFileSync(path.join(dir, d.name, 'idVendor'), `${d.vendor}\n`);
+    writeFileSync(path.join(dir, d.name, 'idProduct'), `${d.product}\n`);
+    writeFileSync(path.join(dir, d.name, 'product'), `${d.label}\n`);
+    d.ifaces.forEach((iface, i) => {
+      const ifDir = path.join(dir, `${d.name}:1.${i}`);
+      mkdirSync(ifDir);
+      writeFileSync(path.join(ifDir, 'bInterfaceClass'), `${iface.cls}\n`);
+      if (iface.sound) mkdirSync(path.join(ifDir, 'sound', 'card1'), { recursive: true });
+    });
+  }
+  return root;
+}
+
+test('listSilentUsbAudio() flags an Apple adapter with nothing in its jack', async () => {
+  const root = fakeUsb([
+    { name: '1-1.2', vendor: '05ac', product: '110a', label: APPLE, ifaces: [{ cls: '03' }] },
+    { name: '1-1.3', vendor: '05ac', product: '110a', label: APPLE, ifaces: [{ cls: '01', sound: true }, { cls: '01' }, { cls: '03' }] },
+    { name: '1-1.4', vendor: '0bda', product: '5411', label: 'Hub', ifaces: [{ cls: '09' }] },
+  ]);
+  try {
+    assert.deepEqual(await listSilentUsbAudio(root), [
+      { port: 'USB 1.2', product: APPLE, reason: 'no-plug' },
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('listSilentUsbAudio() flags a USB audio device that no ALSA driver claimed', async () => {
+  const root = fakeUsb([
+    { name: '1-2', vendor: '05ac', product: '110a', label: APPLE, ifaces: [{ cls: '01' }, { cls: '01' }, { cls: '03' }] },
+  ]);
+  try {
+    assert.deepEqual(await listSilentUsbAudio(root), [
+      { port: 'USB 2', product: APPLE, reason: 'no-driver' },
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('listSilentUsbAudio() returns [] without /sys/bus/usb/devices', async () => {
+  assert.deepEqual(await listSilentUsbAudio(path.join(os.tmpdir(), 'no-sys-' + Date.now())), []);
 });

@@ -171,6 +171,23 @@ async function handleControl(inst: SnapclientInstance, action: 'start' | 'stop' 
   }
 }
 
+// ── Install ──────────────────────────────────────────────────────────────
+// Re-read everything the page shows once the job ends, success or not:
+// without this, snapclient kept showing as missing until a manual reload.
+async function handleInstall() {
+  try {
+    await systemStore.installPackage('snapclient');
+    uiStore.showToast(t('clientDashboard.snapclientInstalled'), 'success');
+  } catch (err: any) {
+    uiStore.showToast(t('clientDashboard.failedToast') + err.message, 'error');
+  }
+  await systemStore.refreshAll();
+  if (systemStore.installedPackages.snapclient) {
+    await Promise.all([instanceStore.fetchInstances(), instanceStore.fetchOutputs()]);
+    void loadDiagnostics();
+  }
+}
+
 // ── Clean reinstall (destructive: deletes config first) ─────────────────
 const showConfirmReinstall = ref(false);
 
@@ -295,7 +312,7 @@ onMounted(async () => {
             :busy="systemStore.loading"
             can-reinstall
             can-uninstall
-            @install="systemStore.installPackage('snapclient')"
+            @install="handleInstall"
             @update="handleUpdate(false)"
             @reinstall="handleUpdate(true)"
             @uninstall="handleUninstall"
@@ -478,6 +495,7 @@ onMounted(async () => {
                   v-model="output"
                   v-model:confirmed="outputConfirmed"
                   :outputs="instanceStore.outputs"
+                  :silent="instanceStore.silentUsbAudio"
                   :instance-id="editingInstance?.id ?? null"
                   :zone-name="form.name"
                 />

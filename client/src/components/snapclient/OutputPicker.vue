@@ -4,17 +4,19 @@
 // a zone is never bound to a DAC the user has not identified by ear.
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useSnapclientInstancesStore, type PhysicalOutput } from '../../stores/snapclientInstances';
+import { useSnapclientInstancesStore, type PhysicalOutput, type SilentUsbAudio } from '../../stores/snapclientInstances';
 
 type Selection = { outputPath: string; outputDev: number };
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   outputs: PhysicalOutput[];
+  /** Connected USB audio devices with no ALSA card, so not pickable. */
+  silent?: SilentUsbAudio[];
   instanceId: string | null;
   zoneName: string;
   modelValue: Selection | null;
   confirmed: boolean;
-}>();
+}>(), { silent: () => [] });
 const emit = defineEmits<{ 'update:modelValue': [Selection]; 'update:confirmed': [boolean] }>();
 
 const { t } = useI18n({ useScope: 'global' });
@@ -63,6 +65,18 @@ async function playTone() {
 
 <template>
   <div class="space-y-3">
+    <!-- An Apple USB-C adapter with nothing in its jack, or snd-usb-audio
+         not loaded, leaves a connected DAC with no ALSA card. -->
+    <ul v-if="silent.length > 0" class="space-y-1.5" data-test="silent-usb-audio">
+      <li
+        v-for="s in silent"
+        :key="s.port"
+        class="flex items-start gap-2 p-2.5 rounded-xl bg-warning/10 border border-warning/20 text-xs text-text-main"
+      >
+        <span class="material-symbols-outlined text-warning text-[1rem]" aria-hidden="true">info</span>
+        <span>{{ t(s.reason === 'no-plug' ? 'clientDashboard.silentNoPlug' : 'clientDashboard.silentNoDriver', { product: s.product, port: s.port }) }}</span>
+      </li>
+    </ul>
     <div v-if="outputs.length === 0" class="p-3 rounded-xl bg-inset border border-line text-xs text-text-muted italic">
       {{ t('clientDashboard.noPhysicalOutputs') }}
     </div>

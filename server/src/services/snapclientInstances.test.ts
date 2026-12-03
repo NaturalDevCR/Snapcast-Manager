@@ -942,11 +942,12 @@ test('listInstances() reports last start, port label and mixer card', async () =
 
 // The tone must use the launcher's own resolution, so `sh` runs for real
 // against the fake tree; only `aplay` is stubbed.
-function stubAplay(calls: Call[], result: { stderr?: string; fail?: boolean } = {}): () => void {
+function stubAplay(calls: Call[], result: { stderr?: string; fail?: boolean; missing?: boolean } = {}): () => void {
   const realRun = execModule.run;
   return stubModuleFn(execModule, 'run', async (bin: string, args: string[], opts: any) => {
     if (bin !== 'aplay') return realRun(bin, args, opts);
     calls.push({ kind: 'exec.run', args: [bin, args, opts] });
+    if (result.missing) throw new execModule.ExecError('aplay', args, null, '', '', 'ENOENT');
     if (result.fail) throw new execModule.ExecError('aplay', args, 1, '', result.stderr ?? '');
     return { stdout: '', stderr: '' };
   });
@@ -1016,6 +1017,23 @@ test('busy device: aplay error is shown with a hint', async () => {
       assert.equal(err.pcm, 'hw:1,0');
       assert.match(err.message, /Device or resource busy/);
       assert.match(err.message, /stop the instance/i);
+      return true;
+    });
+  } finally {
+    restore();
+    alsa.cleanup();
+  }
+});
+
+test('missing aplay: the tone error says to install alsa-utils', async () => {
+  const alsa = twoDacs();
+  const { service } = makeService(alsa);
+  const restore = stubAplay([], { missing: true });
+  try {
+    await assert.rejects(service.testOutputTone(PORT_A, 0), (err: any) => {
+      assert.ok(err instanceof ToneError);
+      assert.match(err.message, /aplay not found/);
+      assert.match(err.message, /alsa-utils/);
       return true;
     });
   } finally {

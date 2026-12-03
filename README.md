@@ -120,7 +120,7 @@ whichever port you chose) — the Setup Wizard will greet you on first run.
 - **OS**: Linux — Debian, Ubuntu, or Raspberry Pi OS (the installer hard-checks for a Linux host and is written for `apt`-based distros).
 - **Node.js**: v22 (the installer installs it via NodeSource if missing; no `engines` constraint is declared in `package.json`, but `install.sh` explicitly installs and is written against Node 22).
 - **Privileges**: root, or a user with `sudo`.
-- `curl`, `ffmpeg`, and `build-essential` are installed automatically if missing (needed to build the `better-sqlite3` native module).
+- `curl`, `ffmpeg`, `alsa-utils`, and `build-essential` are installed automatically if missing (`build-essential` builds the `better-sqlite3` native module; `alsa-utils` gives snapclient instances `aplay`, `amixer` and `alsamixer`).
 - Snapserver/Snapclient themselves are **not** installed by the script — install them afterward from the web UI.
 
 ---

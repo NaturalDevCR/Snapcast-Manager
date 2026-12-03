@@ -41,7 +41,11 @@ router.get('/devices', async (_req: Request, res: Response) => {
 // Physical ports under /dev/snd/by-path, with the instance using each one.
 router.get('/outputs', async (_req: Request, res: Response) => {
   try {
-    res.json({ outputs: await snapclientInstanceService.listOutputs() });
+    const [outputs, silentUsbAudio] = await Promise.all([
+      snapclientInstanceService.listOutputs(),
+      snapclientInstanceService.listSilentUsbAudio(),
+    ]);
+    res.json({ outputs, silentUsbAudio });
   } catch (err: any) {
     sendError(res, err);
   }

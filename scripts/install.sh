@@ -104,6 +104,9 @@ DEFAULT_PORT=3000
 DEFAULT_MODE="both"
 # Unprivileged account for generated radio and snapclient units.
 SNAPAUDIO_USER="snapaudio"
+# Loads snd-usb-audio at boot. Some hosts (Proxmox) do not load it on
+# their own, so USB DACs never get an ALSA card.
+MODULES_LOAD_FILE="/etc/modules-load.d/snapcast-manager.conf"
 AUTO_CONFIRM=false
 # In an unpacked release until its installer finishes the second half.
 INCOMPLETE_MARKER=".update-incomplete"
@@ -672,6 +675,7 @@ uninstall_snapmanager() {
         # access to systemctl/apt-get/etc. granted to a 'snapmanager'
         # account that may later be reused for something else.
         $SUDO rm -f /etc/sudoers.d/snapcast-manager
+        $SUDO rm -f "$MODULES_LOAD_FILE"
         $SUDO systemctl daemon-reload
         ui_ok "Service stopped and removed"
 
@@ -823,7 +827,7 @@ print_fresh_intro() {
     echo -e "\nThis sets up Snapcast Manager on this system:"
     echo -e "  - ${BOLD}Snapcast Manager${NC}: the web dashboard and control server"
     echo -e "  - ${BOLD}Node.js${NC}: the runtime for the server, if missing"
-    echo -e "  - ${BOLD}System tools${NC}: curl, ffmpeg and build-essential, if missing"
+    echo -e "  - ${BOLD}System tools${NC}: curl, ffmpeg, alsa-utils and build-essential, if missing"
     echo -e "\nSnapserver and Snapclient are ${BOLD}not${NC} installed here. Add them later from the web interface."
 }
 
@@ -1343,6 +1347,9 @@ PREREQS=()
 if ! command -v curl >/dev/null 2>&1; then PREREQS+=("curl"); fi
 if ! command -v ffmpeg >/dev/null 2>&1; then PREREQS+=("ffmpeg"); fi
 if ! command -v lsb_release >/dev/null 2>&1; then PREREQS+=("lsb-release"); fi
+# aplay, amixer and alsactl: sound card list, test tone and mixer for
+# snapclient instances. The snapclient .deb does not depend on them.
+if ! command -v aplay >/dev/null 2>&1; then PREREQS+=("alsa-utils"); fi
 
 if [ ${#PREREQS[@]} -gt 0 ]; then
     ui_warn "Missing: ${PREREQS[*]}"
@@ -1350,7 +1357,7 @@ if [ ${#PREREQS[@]} -gt 0 ]; then
         run_quiet "Installing ${PREREQS[*]}" install_packages "${PREREQS[@]}"
     fi
 else
-    ui_ok "curl, ffmpeg and lsb-release found"
+    ui_ok "curl, ffmpeg, lsb-release and alsa-utils found"
 fi
 
 # Build tools, for native modules like better-sqlite3
@@ -1512,6 +1519,16 @@ if [ "$INSTALL_SERVICE" = true ]; then
         echo -e "${GREEN}[OK] User '$SNAPAUDIO_USER' created.${NC}"
     else
         echo -e "${GREEN}[OK] User '$SNAPAUDIO_USER' already exists.${NC}"
+    fi
+
+    # --- 6a-2. USB DAC driver, now and at every boot. Skipped on kernels
+    # that do not ship it. ---
+    if modinfo snd-usb-audio >/dev/null 2>&1; then
+        if [ ! -f "$MODULES_LOAD_FILE" ]; then
+            echo "snd-usb-audio" | $SUDO tee "$MODULES_LOAD_FILE" >/dev/null
+        fi
+        $SUDO modprobe snd-usb-audio 2>/dev/null || true
+        echo -e "${GREEN}[OK] USB audio driver (snd-usb-audio) loads at boot.${NC}"
     fi
 
     # --- 6b. Ownership. Only the recursive chown of the (potentially large,

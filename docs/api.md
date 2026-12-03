@@ -943,12 +943,20 @@ Hand-read. Response:
 {
   "outputs": [
     { "path": "pci-0000:00:14.0-usb-0:1.2:1.0", "port": "USB 1.2", "cardNumber": 2, "cardId": "A_1", "cardName": "USB Audio Device", "device": 0, "deviceName": "USB Audio", "pcm": "hw:2,0", "inUseBy": null }
+  ],
+  "silentUsbAudio": [
+    { "port": "USB 1.4", "product": "USB-C to 3.5mm Headphone Jack Adapter", "reason": "no-plug" }
   ]
 }
 ```
 
 `pcm` is the `hw:<card>,<dev>` the port maps to right now; it can change
 between boots. `inUseBy` is `{ "id", "name" }` or `null`.
+
+`silentUsbAudio` lists connected USB audio devices that have no ALSA card,
+read from `/sys/bus/usb/devices`. `reason` is `no-plug` (an Apple USB-C
+adapter with nothing in its jack) or `no-driver` (audio interfaces that
+`snd-usb-audio` did not claim).
 
 ### `GET /api/snapclient-instances/diagnostics` — AUTH
 

@@ -2757,10 +2757,9 @@ test("mapToComponent('mympd') returns the dedicated 'mympd' BackupComponent, not
   }
 });
 
-test('installPackage() genuinely calls restoreBackup() and logs a real rollback for ALL 5 known-service packages when their service never comes up (mpd/mympd/shairport-sync now have real coverage too, not just snapserver/snapclient)', async () => {
+test('installPackage() genuinely calls restoreBackup() and logs a real rollback for every verified package when its service never comes up', async () => {
   const cases: { pkg: string; installerMethod: string }[] = [
     { pkg: 'snapserver', installerMethod: 'updateSnapserverFromGitHub' },
-    { pkg: 'snapclient', installerMethod: 'updateSnapclientFromGitHub' },
     { pkg: 'mpd', installerMethod: 'installMpd' },
     { pkg: 'mympd', installerMethod: 'installMympd' },
     { pkg: 'shairport-sync', installerMethod: 'installShairportSync' },
@@ -2833,7 +2832,12 @@ test('installPackage("mpd") skips the rollback (never calls restoreBackup) when 
   }
 });
 
-test('installPackage("snapclient") DOES call restoreBackup() when snapclient.service never comes up -- snapclient has genuine package-specific backup coverage (as do mpd/mympd/shairport-sync since Task 60)', async () => {
+// The snapclient installer stops and disables the package's own
+// snapclient.service on purpose (Snapcast Manager runs its own instances),
+// so waiting for that unit always failed: the job ended in an error, the
+// page never showed snapclient as installed, and a prior backup was even
+// restored over a good install.
+test('installPackage("snapclient") succeeds without polling snapclient.service and never rolls back', async () => {
   const restoreBackup = stubCreatePreUpdateBackup(async () => ({
     path: '/var/backups/snapmanager/pre-snapclient-20260825-120000.tar.gz',
     fileName: 'pre-snapclient-20260825-120000.tar.gz',
@@ -2842,28 +2846,69 @@ test('installPackage("snapclient") DOES call restoreBackup() when snapclient.ser
     components: ['snapclient-config'],
     files: ['/etc/snapclient-manager'],
   }));
-  const { calls: restoreCalls, restore: restoreRestoreBackup } = stubRestoreBackup(
-    async () => 'Restored from /var/backups/snapmanager/pre-snapclient-20260825-120000.tar.gz',
-  );
-  const { restore: restoreIsActive } = stubIsActive(() => false);
-  const { calls: logCalls, restore: restoreJobLog } = stubJobLog();
+  const { calls: restoreCalls, restore: restoreRestoreBackup } = stubRestoreBackup(async () => 'restored');
+  const { calls: isActiveCalls, restore: restoreIsActive } = stubIsActive(() => false);
   const service = freshService();
   withInstantPostInstallRetries(service);
-  (service as any).updateSnapclientFromGitHub = async () => 'snapclient updated successfully.';
+  (service as any).updateSnapclientFromGitHub = async () => 'snapclient installed successfully.';
   try {
-    await assert.rejects(() => service.installPackage('snapclient'), /did not become active/i);
-    assert.deepEqual(restoreCalls, ['pre-snapclient-20260825-120000.tar.gz']);
-    assert.ok(
-      logCalls.some(l => /rolled back automatically/i.test(l) && l.includes('pre-snapclient-20260825-120000.tar.gz')),
-      `expected a job-log message about the genuine rollback, got: ${JSON.stringify(logCalls)}`,
-    );
+    const result = await service.installPackage('snapclient');
+    assert.match(result, /snapclient installed successfully/);
+    assert.deepEqual(isActiveCalls, [], 'snapclient.service is disabled on purpose and must not be polled');
+    assert.equal(restoreCalls.length, 0, 'a good snapclient install must never be rolled back');
   } finally {
     restoreBackup();
     restoreRestoreBackup();
     restoreIsActive();
-    restoreJobLog();
   }
 });
+
+// aplay lists cards and plays the test tone; amixer and alsactl drive the
+// ALSA mixer. The snapclient .deb does not pull in alsa-utils.
+for (const action of ['install', 'update'] as const) {
+  test(`${action} snapclient installs alsa-utils when aplay is missing`, async () => {
+    const restoreSudo = stubNeedsSudo(false);
+    const calls: Call[] = [];
+    const restoreRun = stubRun(async (bin: string, args: string[], opts?: unknown) => {
+      calls.push({ bin, args, opts });
+      if (bin === 'which' && args[0] === 'aplay') throw new Error('not found');
+      return { stdout: '', stderr: '' };
+    });
+    const restoreBackup = stubNoBackup();
+    const service = freshService();
+    (service as any).updateSnapclientFromGitHub = async () => 'snapclient installed successfully.';
+    try {
+      if (action === 'install') await service.installPackage('snapclient');
+      else await service.updatePackage('snapclient', false);
+      assert.ok(
+        calls.some(c => c.bin === 'apt-get' && c.args.includes('install') && c.args.includes('alsa-utils')),
+        `expected apt-get install alsa-utils, got: ${JSON.stringify(calls.map(c => [c.bin, ...c.args]))}`,
+      );
+    } finally {
+      restoreRun();
+      restoreSudo();
+      restoreBackup();
+    }
+  });
+
+  test(`${action} snapclient leaves alsa-utils alone when aplay is present`, async () => {
+    const restoreSudo = stubNeedsSudo(false);
+    const calls: Call[] = [];
+    const restoreRun = stubRunRecording(calls);
+    const restoreBackup = stubNoBackup();
+    const service = freshService();
+    (service as any).updateSnapclientFromGitHub = async () => 'snapclient installed successfully.';
+    try {
+      if (action === 'install') await service.installPackage('snapclient');
+      else await service.updatePackage('snapclient', false);
+      assert.ok(!calls.some(c => c.bin === 'apt-get'), `expected no apt-get call, got: ${JSON.stringify(calls.map(c => [c.bin, ...c.args]))}`);
+    } finally {
+      restoreRun();
+      restoreSudo();
+      restoreBackup();
+    }
+  });
+}
 
 // ------------------------------------------------------------------------
 // Review fix pass (Task 59, Finding 2): no existing test independently
@@ -2878,10 +2923,9 @@ test('installPackage("snapclient") DOES call restoreBackup() when snapclient.ser
 // so a real swap in the map would be caught.
 // ------------------------------------------------------------------------
 
-test('installPackage() polls isActive() with the correct, package-specific systemd unit for each of the 5 known-service packages', async () => {
+test('installPackage() polls isActive() with the correct, package-specific systemd unit for each verified package', async () => {
   const cases: { pkg: string; installerMethod: string; expectedUnit: string }[] = [
     { pkg: 'snapserver', installerMethod: 'updateSnapserverFromGitHub', expectedUnit: 'snapserver.service' },
-    { pkg: 'snapclient', installerMethod: 'updateSnapclientFromGitHub', expectedUnit: 'snapclient.service' },
     { pkg: 'mpd', installerMethod: 'installMpd', expectedUnit: 'mpd.service' },
     { pkg: 'mympd', installerMethod: 'installMympd', expectedUnit: 'mympd.service' },
     { pkg: 'shairport-sync', installerMethod: 'installShairportSync', expectedUnit: 'shairport-sync.service' },

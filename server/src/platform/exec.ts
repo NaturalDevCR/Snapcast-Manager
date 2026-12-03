@@ -65,10 +65,33 @@ export class ExecError extends Error {
     public readonly exitCode: number | null,
     public readonly stdout: string,
     public readonly stderr: string,
+    /** Spawn error code when the process never ran, e.g. `ENOENT`. */
+    public readonly errno: string | null = null,
+    /** Signal that stopped the process, e.g. `SIGTERM` on timeout. */
+    public readonly signal: string | null = null,
+    timedOut = false,
   ) {
-    super(`${bin} exited with code ${exitCode}`);
+    super(describeFailure(bin, exitCode, errno, signal, timedOut));
     this.name = 'ExecError';
   }
+}
+
+// Node reports no exit code when the binary is missing or a signal stopped
+// it, which used to read as "exited with code null".
+function describeFailure(
+  bin: string,
+  exitCode: number | null,
+  errno: string | null,
+  signal: string | null,
+  timedOut: boolean,
+): string {
+  if (exitCode !== null) return `${bin} exited with code ${exitCode}`;
+  if (errno === 'ENOENT') return `${bin} not found`;
+  // maxBuffer overflow also kills the child; its errno says so.
+  if (errno) return `${bin} failed: ${errno}`;
+  if (signal && timedOut) return `${bin} timed out and was stopped (${signal})`;
+  if (signal) return `${bin} was stopped by ${signal}`;
+  return `${bin} exited with code null`;
 }
 
 /**
@@ -98,10 +121,11 @@ export function run(bin: string, args: string[], opts: RunOptions = {}): Promise
         const out = typeof stdout === 'string' ? stdout : '';
         const err = typeof stderr === 'string' ? stderr : '';
         if (error) {
-          const exitCode = typeof (error as NodeJS.ErrnoException).code === 'number'
-            ? ((error as unknown) as { code: number }).code
-            : null;
-          reject(new ExecError(bin, args, exitCode, out, err));
+          const failure = error as NodeJS.ErrnoException & { code?: unknown; killed?: boolean; signal?: string | null };
+          const exitCode = typeof failure.code === 'number' ? failure.code : null;
+          const errno = typeof failure.code === 'string' ? failure.code : null;
+          const signal = failure.signal ?? null;
+          reject(new ExecError(bin, args, exitCode, out, err, errno, signal, failure.killed === true && signal !== null));
           return;
         }
         resolve({ stdout: out, stderr: err });

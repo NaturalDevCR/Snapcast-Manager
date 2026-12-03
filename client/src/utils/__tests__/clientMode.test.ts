@@ -34,7 +34,11 @@ describe('clientModeRedirect', () => {
     expect(clientModeRedirect('client', '/client', {})).toBeNull();
     expect(clientModeRedirect('client', '/logs', { filter: 'snapclient' })).toBeNull();
     expect(clientModeRedirect('client', '/security', {})).toBeNull();
-    expect(clientModeRedirect('client', '/onboarding', {})).toBeNull();
+  });
+
+  it('skips the snapserver onboarding wizard on a client-only install', () => {
+    expect(clientModeRedirect('client', '/onboarding', {})).toBe('/client');
+    expect(clientModeRedirect('both', '/onboarding', {})).toBeNull();
   });
 
   it('opens /logs on the snapclient view on a client-only install', () => {
