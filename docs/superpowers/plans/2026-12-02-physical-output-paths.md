@@ -49,6 +49,8 @@
 | `client/src/components/snapclient/__tests__/*.test.ts` (new) | Component tests. |
 | `client/src/views/ClientDashboard.vue` | Wire the two components; mixer uses `mixerCard`. |
 | `client/src/locales/{en,es}/clientDashboard.json` | Strings. |
+| `server/src/services/snapclientDiagnostics.ts` (new, Task 9) | Read-only: PCM per zone now, who holds it, format/rate, conflicts. |
+| `client/src/components/snapclient/OutputDiagnostics.vue` (new, Task 9) | Diagnostics list with warnings and per-zone tone. |
 | `.github/workflows/release.yml` | Ship the launcher. |
 | `docs/snapclient-outputs.md` (new), `docs/api.md` | User docs and API reference. |
 
@@ -3010,7 +3012,7 @@ and wrap the ALSA mixer block's outer `<div class="rounded-xl border border-line
 Run: `cd client && npx vue-tsc -b && npx vitest run`
 Expected: no type errors; all tests PASS. If `ClientDashboard.smoke.test.ts` sets instances without the new fields, add `outputPath: null, outputDev: null, outputPort: null, lastStart: null, mixerCard: null` to its fixture objects.
 
-Run theme check from the repo root: `./scripts/check-theme-tokens.sh` — Expected: passes.
+Run theme check from the repo root: `./client/scripts/check-theme-tokens.sh` — Expected: passes.
 
 - [ ] **Step 10: Commit**
 
@@ -3211,6 +3213,1026 @@ git commit -m "docs: explain physical snapclient outputs and ship the launcher i
 
 ---
 
+### Task 9: Zone diagnostics (read-only)
+
+Runs after Task 7 and before Task 8.
+
+Why: on a multi-DAC host, audio from one zone was heard (partly) in another. This view shows, for every zone, which ALSA PCM it really uses right now and which process has that PCM open, so a shared PCM, a foreign holder (PipeWire, PulseAudio, a stray `aplay`), or two zones registered as the same Snapserver client become visible. It changes nothing on the host.
+
+**Files:**
+- Create: `server/src/services/snapclientDiagnostics.ts`
+- Create: `server/src/services/snapclientDiagnostics.test.ts`
+- Modify: `server/src/test-support/fakeAlsa.ts` (PCM `sub0/status` + `hw_params`, fake `/proc/<pid>`)
+- Modify: `server/src/services/snapclientInstances.ts` (`diagnoseZones()` method)
+- Modify: `server/src/services/snapclientInstances.test.ts` (one test)
+- Modify: `shared/snapclientInstances.ts` (types)
+- Modify: `server/src/routes/snapclientInstances.ts` (`GET /diagnostics`)
+- Modify: `server/src/routes/snapclientInstances.test.ts` (one test)
+- Modify: `client/src/stores/snapclientInstances.ts` (`diagnostics`, `fetchDiagnostics`)
+- Create: `client/src/components/snapclient/OutputDiagnostics.vue`
+- Create: `client/src/components/snapclient/__tests__/OutputDiagnostics.test.ts`
+- Modify: `client/src/views/ClientDashboard.vue`
+- Modify: `client/src/locales/en/clientDashboard.json`, `client/src/locales/es/clientDashboard.json`
+- Modify: `docs/snapclient-outputs.md`, `docs/api.md`
+
+**Interfaces:**
+- Consumes: `cardNumberForPath(p, root)`, `cardNumberForId(id, root)`, `portLabel(p)` (Task 2); `SnapclientInstanceService(alsaRoot, stateDir)`, `rowToInstance`, `getInstanceStatus(id)` (Task 3); route-test helpers `call()` and `stub()` (Task 5); store `testInstanceTone` and dashboard `handleInstanceTone(inst)` (Task 6).
+- Produces:
+  - `diagnoseZones(zones: ZoneInput[], root = '/'): Promise<ZoneDiagnosis[]>`, `parsePcmStatus(text)`, `parseHwParams(text)`, `instanceIdFromCgroup(text)` in `snapclientDiagnostics.ts`.
+  - Service method `snapclientInstanceService.diagnoseZones(): Promise<ZoneDiagnosis[]>`.
+  - `GET /api/snapclient-instances/diagnostics` → `200 { zones: ZoneDiagnosis[] }`.
+  - Store: `diagnostics: Ref<ZoneDiagnosis[]>`, `fetchDiagnostics(): Promise<void>` (throws on failure).
+  - Component `OutputDiagnostics.vue` with props `{ zones: ZoneDiagnosis[]; loading: boolean; error: string }`, emits `refresh` and `tone(id: string)`.
+
+**Data sources (all read-only, no commands run):**
+- `/proc/asound/card<N>/pcm<D>p/sub<K>/status`: `closed`, or lines including `owner_pid   : <pid>`.
+- `/proc/asound/card<N>/pcm<D>p/sub<K>/hw_params`: `closed`, or lines `format: S16_LE`, `channels: 2`, `rate: 48000 (48000/1)`.
+- `/proc/<pid>/comm` (process name) and `/proc/<pid>/cgroup` (contains `/snapclient-manager-<id>.service` for processes of our units, launcher children included).
+
+**Zone state rules:**
+- `unverifiable`: legacy `soundcard` that is not `hw:`/`plughw:` with a card and device (e.g. `default`, `dmix`, `pulse`).
+- `missing`: the port (or legacy card ID) is not present now.
+- `stopped`: unit not `active`.
+- `playing`: unit active and the PCM is open by a process in this instance's unit (or open with no `owner_pid` reported).
+- `idle` («sin reproducción»): unit active and the PCM is closed, or held by someone else. Not an error: snapclient closes the PCM when nothing plays.
+
+**Warnings:**
+- `shared-pcm`: another zone resolves to the same `hw:N,D` now.
+- `foreign-holder`: the PCM is open by a process that is not this zone's snapclient (another zone's snapclient, PipeWire, `aplay`, …).
+- `duplicate-client`: another zone has the same Snapserver `host:port`, the same effective host ID (`hostId || id`, as in `buildEnvContent()`) and the same instance number.
+
+- [ ] **Step 1: Extend `FakeAlsa`**
+
+In `server/src/test-support/fakeAlsa.ts`, inside `addCard()`, right after the `writeFileSync(path.join(pcmDir, 'info'), …)` call for playback PCMs, add:
+
+```ts
+      mkdirSync(path.join(pcmDir, 'sub0'), { recursive: true });
+      writeFileSync(path.join(pcmDir, 'sub0', 'status'), 'closed\n');
+      writeFileSync(path.join(pcmDir, 'sub0', 'hw_params'), 'closed\n');
+```
+
+Add these methods to the class (before `cleanup()`):
+
+```ts
+  /** Opens a playback PCM as `pid` would (or closes it with pid = null). */
+  setPcmOpen(
+    card: number,
+    device: number,
+    pid: number | null,
+    hw: { format: string; rate: number; channels: number } = { format: 'S16_LE', rate: 48000, channels: 2 },
+  ): this {
+    const sub = path.join(this.root, 'proc/asound', `card${card}`, `pcm${device}p`, 'sub0');
+    mkdirSync(sub, { recursive: true });
+    if (pid === null) {
+      writeFileSync(path.join(sub, 'status'), 'closed\n');
+      writeFileSync(path.join(sub, 'hw_params'), 'closed\n');
+    } else {
+      writeFileSync(path.join(sub, 'status'), `state: RUNNING\nowner_pid   : ${pid}\ntrigger_time: 1.000000000\n`);
+      writeFileSync(
+        path.join(sub, 'hw_params'),
+        `access: RW_INTERLEAVED\nformat: ${hw.format}\nsubformat: STD\nchannels: ${hw.channels}\nrate: ${hw.rate} (${hw.rate}/1)\nperiod_size: 1024\nbuffer_size: 4096\n`,
+      );
+    }
+    return this;
+  }
+
+  /** Adds /proc/<pid>/{comm,cgroup}; `unit` puts it in that systemd service. */
+  addProcess(pid: number, comm: string, unit: string | null = null): this {
+    const dir = path.join(this.root, 'proc', String(pid));
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, 'comm'), `${comm}\n`);
+    const cgroup = unit ? `/system.slice/${unit}` : '/user.slice/user-1000.slice/session-1.scope';
+    writeFileSync(path.join(dir, 'cgroup'), `0::${cgroup}\n`);
+    return this;
+  }
+```
+
+- [ ] **Step 2: Write the failing diagnostics tests**
+
+`server/src/services/snapclientDiagnostics.test.ts`:
+
+```ts
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { FakeAlsa } from '../test-support/fakeAlsa';
+import {
+  diagnoseZones,
+  parsePcmStatus,
+  parseHwParams,
+  instanceIdFromCgroup,
+  type ZoneInput,
+} from './snapclientDiagnostics';
+
+const APPLE = 'USB-C to 3.5mm Headphone Jack Adapter';
+const PORT_A = 'pci-0000:00:14.0-usb-0:1.2:1.0';
+const PORT_B = 'pci-0000:00:14.0-usb-0:1.3:1.0';
+const unit = (id: string) => `snapclient-manager-${id}.service`;
+
+function twoDacs(): FakeAlsa {
+  return new FakeAlsa()
+    .addCard({ number: 1, id: 'A', name: APPLE, playback: [{ device: 0, name: 'USB Audio' }] })
+    .addCard({ number: 2, id: 'A_1', name: APPLE, playback: [{ device: 0, name: 'USB Audio' }] })
+    .link(PORT_A, 1)
+    .link(PORT_B, 2);
+}
+
+function zone(over: Partial<ZoneInput> = {}): ZoneInput {
+  return {
+    id: 'z1', name: 'Spa', host: '127.0.0.1', port: 1704, soundcard: 'hw:1,0', hostId: null, instanceNum: 1,
+    outputPath: PORT_A, outputDev: 0, status: 'active', ...over,
+  };
+}
+
+test('parsePcmStatus(): closed, open with owner, open without owner', () => {
+  assert.deepEqual(parsePcmStatus('closed\n'), { open: false, ownerPid: null });
+  assert.deepEqual(parsePcmStatus('state: RUNNING\nowner_pid   : 4321\ntrigger_time: 1.0\n'), { open: true, ownerPid: 4321 });
+  assert.deepEqual(parsePcmStatus('state: PREPARED\n'), { open: true, ownerPid: null });
+});
+
+test('parseHwParams(): closed and open', () => {
+  assert.equal(parseHwParams('closed\n'), null);
+  assert.deepEqual(
+    parseHwParams('access: RW_INTERLEAVED\nformat: S24_3LE\nsubformat: STD\nchannels: 2\nrate: 44100 (44100/1)\n'),
+    { format: 'S24_3LE', rate: 44100, channels: 2 },
+  );
+});
+
+test('instanceIdFromCgroup(): v2, v1 and foreign cgroups', () => {
+  assert.equal(instanceIdFromCgroup('0::/system.slice/snapclient-manager-3f2a-b1.service\n'), '3f2a-b1');
+  assert.equal(instanceIdFromCgroup('12:pids:/x\n1:name=systemd:/system.slice/snapclient-manager-inst-1700000000000.service\n'), 'inst-1700000000000');
+  assert.equal(instanceIdFromCgroup('0::/system.slice/pipewire.service\n'), null);
+});
+
+test('playing: own snapclient holds the PCM; format and rate shown', async () => {
+  const alsa = twoDacs().addProcess(500, 'snapclient', unit('z1')).setPcmOpen(1, 0, 500);
+  try {
+    const [d] = await diagnoseZones([zone()], alsa.root);
+    assert.equal(d.state, 'playing');
+    assert.equal(d.pcm, 'hw:1,0');
+    assert.equal(d.savedOutput, PORT_A);
+    assert.equal(d.outputPort, 'USB 1.2');
+    assert.equal(d.snapclientPid, 500);
+    assert.deepEqual(d.holder, { pid: 500, process: 'snapclient', instanceId: 'z1', instanceName: 'Spa' });
+    assert.deepEqual(d.stream, { format: 'S16_LE', rate: 48000, channels: 2 });
+    assert.deepEqual(d.warnings, []);
+  } finally {
+    alsa.cleanup();
+  }
+});
+
+test('idle: snapclient running and PCM free is not an error', async () => {
+  const alsa = twoDacs().addProcess(500, 'snapclient', unit('z1'));
+  try {
+    const [d] = await diagnoseZones([zone()], alsa.root);
+    assert.equal(d.state, 'idle');
+    assert.equal(d.snapclientPid, 500);
+    assert.equal(d.holder, null);
+    assert.equal(d.stream, null);
+    assert.deepEqual(d.warnings, []);
+  } finally {
+    alsa.cleanup();
+  }
+});
+
+test('stopped and missing', async () => {
+  const alsa = twoDacs();
+  try {
+    const [stopped, missing] = await diagnoseZones(
+      [zone({ status: 'inactive' }), zone({ id: 'z2', name: 'Patio', outputPath: 'pci-0000:00:14.0-usb-0:9.9:1.0' })],
+      alsa.root,
+    );
+    assert.equal(stopped.state, 'stopped');
+    assert.equal(stopped.snapclientPid, null);
+    assert.equal(missing.state, 'missing');
+    assert.equal(missing.pcm, null);
+  } finally {
+    alsa.cleanup();
+  }
+});
+
+test('follows the port when the card number changes', async () => {
+  const alsa = twoDacs().link(PORT_A, 2);
+  try {
+    const [d] = await diagnoseZones([zone()], alsa.root);
+    assert.equal(d.pcm, 'hw:2,0');
+  } finally {
+    alsa.cleanup();
+  }
+});
+
+test('foreign process holding the PCM is flagged', async () => {
+  const alsa = twoDacs().addProcess(500, 'snapclient', unit('z1')).addProcess(700, 'pipewire').setPcmOpen(1, 0, 700);
+  try {
+    const [d] = await diagnoseZones([zone()], alsa.root);
+    assert.equal(d.state, 'idle');
+    assert.deepEqual(d.holder, { pid: 700, process: 'pipewire', instanceId: null, instanceName: null });
+    assert.deepEqual(d.warnings, [{ kind: 'foreign-holder', pid: 700, process: 'pipewire', instanceName: null }]);
+  } finally {
+    alsa.cleanup();
+  }
+});
+
+test('two zones on the same PCM: shared-pcm on both, foreign-holder on the one not playing', async () => {
+  const alsa = twoDacs()
+    .addProcess(500, 'snapclient', unit('z1'))
+    .addProcess(600, 'snapclient', unit('z2'))
+    .setPcmOpen(1, 0, 600);
+  try {
+    const [spa, cocina] = await diagnoseZones(
+      [zone(), zone({ id: 'z2', name: 'Cocina', outputPath: null, outputDev: null, soundcard: 'hw:CARD=A,DEV=0' })],
+      alsa.root,
+    );
+    assert.equal(cocina.pcm, 'hw:1,0');
+    assert.equal(cocina.state, 'playing');
+    assert.deepEqual(cocina.warnings, [{ kind: 'shared-pcm', pcm: 'hw:1,0', others: [{ id: 'z1', name: 'Spa' }] }]);
+    assert.equal(spa.state, 'idle');
+    assert.deepEqual(spa.warnings, [
+      { kind: 'shared-pcm', pcm: 'hw:1,0', others: [{ id: 'z2', name: 'Cocina' }] },
+      { kind: 'foreign-holder', pid: 600, process: 'snapclient', instanceName: 'Cocina' },
+    ]);
+  } finally {
+    alsa.cleanup();
+  }
+});
+
+test('same host ID + instance on the same server is flagged; another server is not', async () => {
+  const alsa = twoDacs();
+  try {
+    const [a, b, c] = await diagnoseZones(
+      [
+        zone({ hostId: 'wyse' }),
+        zone({ id: 'z2', name: 'Cocina', hostId: 'wyse', outputPath: PORT_B }),
+        zone({ id: 'z3', name: 'Bar', hostId: 'wyse', port: 1804, outputPath: null, outputDev: null, soundcard: 'default' }),
+      ],
+      alsa.root,
+    );
+    assert.deepEqual(a.warnings, [
+      { kind: 'duplicate-client', hostId: 'wyse', instanceNum: 1, server: '127.0.0.1:1704', others: [{ id: 'z2', name: 'Cocina' }] },
+    ]);
+    assert.equal(b.warnings.length, 1);
+    assert.deepEqual(c.warnings, []);
+    assert.equal(c.state, 'unverifiable');
+    assert.equal(c.pcm, null);
+    assert.equal(c.savedOutput, 'default');
+  } finally {
+    alsa.cleanup();
+  }
+});
+```
+
+- [ ] **Step 3: Run to verify they fail**
+
+Run: `cd server && LOG_LEVEL=silent node --test --require ts-node/register src/services/snapclientDiagnostics.test.ts`
+Expected: FAIL (`Cannot find module './snapclientDiagnostics'`).
+
+- [ ] **Step 4: Write `snapclientDiagnostics.ts`**
+
+`server/src/services/snapclientDiagnostics.ts`:
+
+```ts
+// Read-only view of who uses each zone's ALSA output right now. Reads
+// /proc/asound/card<N>/pcm<D>p/sub*/{status,hw_params} and
+// /proc/<pid>/{comm,cgroup}; runs no command and changes nothing.
+//
+// `root` is '/' in production and a FakeAlsa tree in tests.
+import { promises as fs } from 'fs';
+import * as path from 'path';
+import { cardNumberForId, cardNumberForPath, portLabel } from './snapclientOutputs';
+
+export interface ZoneInput {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  soundcard: string;
+  hostId: string | null;
+  instanceNum: number;
+  outputPath: string | null;
+  outputDev: number | null;
+  /** systemd ActiveState of the instance's unit. */
+  status: string;
+}
+
+export interface PcmStream {
+  format: string | null;
+  rate: number | null;
+  channels: number | null;
+}
+
+export interface PcmHolder {
+  pid: number | null;
+  process: string | null;
+  instanceId: string | null;
+  instanceName: string | null;
+}
+
+export type ZoneState = 'playing' | 'idle' | 'stopped' | 'missing' | 'unverifiable';
+
+export type ZoneWarning =
+  | { kind: 'shared-pcm'; pcm: string; others: { id: string; name: string }[] }
+  | { kind: 'foreign-holder'; pid: number; process: string | null; instanceName: string | null }
+  | { kind: 'duplicate-client'; hostId: string; instanceNum: number; server: string; others: { id: string; name: string }[] };
+
+export interface ZoneDiagnosis {
+  id: string;
+  name: string;
+  /** by-path link for physical zones, the ALSA name for legacy ones. */
+  savedOutput: string;
+  outputPort: string | null;
+  outputDev: number | null;
+  /** hw:<card>,<dev> right now, or null when missing / unverifiable. */
+  pcm: string | null;
+  serviceState: string;
+  snapclientPid: number | null;
+  /** null when the PCM is closed. */
+  holder: PcmHolder | null;
+  stream: PcmStream | null;
+  state: ZoneState;
+  warnings: ZoneWarning[];
+}
+
+export function parsePcmStatus(text: string): { open: boolean; ownerPid: number | null } {
+  const t = text.trim();
+  if (t === '' || t === 'closed') return { open: false, ownerPid: null };
+  const m = /^owner_pid\s*:\s*(\d+)/m.exec(t);
+  return { open: true, ownerPid: m ? parseInt(m[1], 10) : null };
+}
+
+export function parseHwParams(text: string): PcmStream | null {
+  const t = text.trim();
+  if (t === '' || t === 'closed') return null;
+  const rate = /^rate:\s*(\d+)/m.exec(t);
+  const channels = /^channels:\s*(\d+)/m.exec(t);
+  return {
+    format: /^format:\s*(\S+)/m.exec(t)?.[1] ?? null,
+    rate: rate ? parseInt(rate[1], 10) : null,
+    channels: channels ? parseInt(channels[1], 10) : null,
+  };
+}
+
+const UNIT_IN_CGROUP = /\/snapclient-manager-([A-Za-z0-9_-]+)\.service(?:\/|$)/m;
+
+/** Instance id when the cgroup belongs to one of our units (launcher children included). */
+export function instanceIdFromCgroup(text: string): string | null {
+  return UNIT_IN_CGROUP.exec(text)?.[1] ?? null;
+}
+
+async function readText(p: string): Promise<string | null> {
+  try {
+    return await fs.readFile(p, 'utf8');
+  } catch {
+    return null;
+  }
+}
+
+/** snapclient processes of our units, by instance id. */
+async function snapclientPids(root: string): Promise<Map<string, number>> {
+  const pids = new Map<string, number>();
+  let entries: string[];
+  try {
+    entries = await fs.readdir(path.join(root, 'proc'));
+  } catch {
+    return pids;
+  }
+  for (const entry of entries) {
+    if (!/^\d+$/.test(entry)) continue;
+    const comm = await readText(path.join(root, 'proc', entry, 'comm'));
+    if (comm?.trim() !== 'snapclient') continue;
+    const cgroup = await readText(path.join(root, 'proc', entry, 'cgroup'));
+    const id = cgroup ? instanceIdFromCgroup(cgroup) : null;
+    if (id && !pids.has(id)) pids.set(id, parseInt(entry, 10));
+  }
+  return pids;
+}
+
+const HW_NAME = /^(?:plug)?hw:(?:CARD=)?([^,]+),(?:DEV=)?(\d+)$/;
+
+type Resolved = { card: number; dev: number } | null | 'unverifiable';
+
+async function resolveZone(z: ZoneInput, root: string): Promise<Resolved> {
+  if (z.outputPath !== null && z.outputDev !== null) {
+    const card = await cardNumberForPath(z.outputPath, root);
+    return card === null ? null : { card, dev: z.outputDev };
+  }
+  const m = HW_NAME.exec(z.soundcard);
+  if (!m) return 'unverifiable';
+  const card = /^\d+$/.test(m[1]) ? parseInt(m[1], 10) : await cardNumberForId(m[1], root);
+  return card === null ? null : { card, dev: parseInt(m[2], 10) };
+}
+
+async function pcmUsage(root: string, card: number, dev: number): Promise<{ ownerPid: number | null; stream: PcmStream | null } | null> {
+  const dir = path.join(root, 'proc/asound', `card${card}`, `pcm${dev}p`);
+  let subs: string[];
+  try {
+    subs = (await fs.readdir(dir)).filter(s => /^sub\d+$/.test(s)).sort();
+  } catch {
+    return null;
+  }
+  for (const sub of subs) {
+    const status = await readText(path.join(dir, sub, 'status'));
+    if (status === null) continue;
+    const s = parsePcmStatus(status);
+    if (!s.open) continue;
+    const hw = await readText(path.join(dir, sub, 'hw_params'));
+    return { ownerPid: s.ownerPid, stream: hw === null ? null : parseHwParams(hw) };
+  }
+  return null;
+}
+
+async function describeHolder(root: string, pid: number | null, names: Map<string, string>): Promise<PcmHolder> {
+  if (pid === null) return { pid: null, process: null, instanceId: null, instanceName: null };
+  const comm = await readText(path.join(root, 'proc', String(pid), 'comm'));
+  const cgroup = await readText(path.join(root, 'proc', String(pid), 'cgroup'));
+  const instanceId = cgroup ? instanceIdFromCgroup(cgroup) : null;
+  return {
+    pid,
+    process: comm?.trim() || null,
+    instanceId,
+    instanceName: instanceId ? names.get(instanceId) ?? null : null,
+  };
+}
+
+function clientKey(z: ZoneInput): string {
+  return `${z.host}:${z.port}|${z.hostId || z.id}|${z.instanceNum}`;
+}
+
+function zoneState(z: ZoneInput, r: Resolved, holder: PcmHolder | null): ZoneState {
+  if (r === 'unverifiable') return 'unverifiable';
+  if (r === null) return 'missing';
+  if (z.status !== 'active') return 'stopped';
+  // No owner_pid in status: open while our unit runs, treat as ours.
+  if (holder && (holder.instanceId === z.id || holder.pid === null)) return 'playing';
+  return 'idle';
+}
+
+export async function diagnoseZones(zones: ZoneInput[], root = '/'): Promise<ZoneDiagnosis[]> {
+  const pids = await snapclientPids(root);
+  const names = new Map(zones.map(z => [z.id, z.name]));
+  const resolved = await Promise.all(zones.map(z => resolveZone(z, root)));
+  const pcms = resolved.map(r => (r && r !== 'unverifiable' ? `hw:${r.card},${r.dev}` : null));
+
+  const result: ZoneDiagnosis[] = [];
+  for (let i = 0; i < zones.length; i++) {
+    const z = zones[i];
+    const r = resolved[i];
+    const pcm = pcms[i];
+
+    let holder: PcmHolder | null = null;
+    let stream: PcmStream | null = null;
+    if (r && r !== 'unverifiable') {
+      const usage = await pcmUsage(root, r.card, r.dev);
+      if (usage) {
+        holder = await describeHolder(root, usage.ownerPid, names);
+        stream = usage.stream;
+      }
+    }
+
+    const warnings: ZoneWarning[] = [];
+    if (pcm) {
+      const others = zones.filter((_, j) => j !== i && pcms[j] === pcm).map(o => ({ id: o.id, name: o.name }));
+      if (others.length) warnings.push({ kind: 'shared-pcm', pcm, others });
+    }
+    if (holder && holder.pid !== null && holder.instanceId !== z.id) {
+      warnings.push({ kind: 'foreign-holder', pid: holder.pid, process: holder.process, instanceName: holder.instanceName });
+    }
+    const key = clientKey(z);
+    const dups = zones.filter(o => o.id !== z.id && clientKey(o) === key).map(o => ({ id: o.id, name: o.name }));
+    if (dups.length) {
+      warnings.push({ kind: 'duplicate-client', hostId: z.hostId || z.id, instanceNum: z.instanceNum, server: `${z.host}:${z.port}`, others: dups });
+    }
+
+    const physical = z.outputPath !== null && z.outputDev !== null;
+    result.push({
+      id: z.id,
+      name: z.name,
+      savedOutput: physical ? z.outputPath! : z.soundcard,
+      outputPort: physical ? portLabel(z.outputPath!) : null,
+      outputDev: physical ? z.outputDev : null,
+      pcm,
+      serviceState: z.status,
+      snapclientPid: pids.get(z.id) ?? null,
+      holder,
+      stream,
+      state: zoneState(z, r, holder),
+      warnings,
+    });
+  }
+  return result;
+}
+```
+
+- [ ] **Step 5: Run to verify they pass**
+
+Run: `cd server && LOG_LEVEL=silent node --test --require ts-node/register src/services/snapclientDiagnostics.test.ts`
+Expected: all PASS. Also re-run `src/services/snapclientLaunch.test.ts` and `src/services/snapclientOutputs.test.ts` (FakeAlsa changed): PASS.
+
+- [ ] **Step 6: Service method + test**
+
+In `server/src/services/snapclientInstances.ts`, add the import:
+
+```ts
+import { diagnoseZones as buildDiagnosis, type ZoneDiagnosis } from './snapclientDiagnostics';
+```
+
+and this method in `SnapclientInstanceService` (after `listOutputs()`):
+
+```ts
+  /** Read-only: the PCM each zone uses now and who holds it. */
+  async diagnoseZones(): Promise<ZoneDiagnosis[]> {
+    const rows = (db.prepare('SELECT * FROM snapclient_instances ORDER BY created_at ASC').all() as any[]).map(rowToInstance);
+    const zones = await Promise.all(
+      rows.map(async r => ({ ...r, status: (await this.getInstanceStatus(r.id)) ?? 'unknown' })),
+    );
+    return buildDiagnosis(zones, this.alsaRoot);
+  }
+```
+
+Append to `server/src/services/snapclientInstances.test.ts` (uses the file's existing `twoDacs`, `PORT_A`, `makeService`, `stubAllPlatformCalls`, `uniqueName`):
+
+```ts
+test('diagnoseZones(): reports the resolved PCM and the unit state of each instance', async () => {
+  const alsa = twoDacs();
+  const { service } = makeService(alsa);
+  const restore = stubAllPlatformCalls([]);
+  let id = '';
+  try {
+    const inst = await service.createInstance({
+      name: uniqueName('diag'), host: '127.0.0.1', port: 1704, outputPath: PORT_A, outputDev: 0, confirmedTone: true,
+    });
+    id = inst.id;
+    const zones = await service.diagnoseZones();
+    const z = zones.find(d => d.id === id)!;
+    assert.equal(z.pcm, 'hw:1,0');
+    assert.equal(z.serviceState, 'inactive');
+    assert.equal(z.state, 'stopped');
+  } finally {
+    if (id) await service.deleteInstance(id);
+    restore();
+    alsa.cleanup();
+  }
+});
+```
+
+Run: `cd server && LOG_LEVEL=silent node --test --require ts-node/register src/services/snapclientInstances.test.ts`
+Expected: all PASS.
+
+- [ ] **Step 7: Shared types**
+
+Append to `shared/snapclientInstances.ts`:
+
+```ts
+/** As returned by GET /api/snapclient-instances/diagnostics (read-only). */
+export type ZoneState = 'playing' | 'idle' | 'stopped' | 'missing' | 'unverifiable';
+
+export type ZoneWarning =
+  | { kind: 'shared-pcm'; pcm: string; others: { id: string; name: string }[] }
+  | { kind: 'foreign-holder'; pid: number; process: string | null; instanceName: string | null }
+  | { kind: 'duplicate-client'; hostId: string; instanceNum: number; server: string; others: { id: string; name: string }[] };
+
+export interface ZoneDiagnosis {
+  id: string;
+  name: string;
+  savedOutput: string;
+  outputPort: string | null;
+  outputDev: number | null;
+  pcm: string | null;
+  serviceState: string;
+  snapclientPid: number | null;
+  holder: { pid: number | null; process: string | null; instanceId: string | null; instanceName: string | null } | null;
+  stream: { format: string | null; rate: number | null; channels: number | null } | null;
+  state: ZoneState;
+  warnings: ZoneWarning[];
+}
+```
+
+- [ ] **Step 8: Route + test**
+
+In `server/src/routes/snapclientInstances.ts`, add right after the `GET /outputs` route:
+
+```ts
+// Read-only: the PCM each zone uses now and which process holds it.
+router.get('/diagnostics', async (_req: Request, res: Response) => {
+  try {
+    res.json({ zones: await snapclientInstanceService.diagnoseZones() });
+  } catch (err: any) {
+    sendError(res, err);
+  }
+});
+```
+
+Append to `server/src/routes/snapclientInstances.test.ts`:
+
+```ts
+test('GET /diagnostics returns the zones', async () => {
+  const restore = stub('diagnoseZones', async () => [{ id: 'z1', name: 'Spa', state: 'idle', warnings: [] }]);
+  try {
+    const r = await call('GET', '/diagnostics');
+    assert.equal(r.status, 200);
+    assert.equal(r.body.zones[0].state, 'idle');
+  } finally {
+    restore();
+  }
+});
+```
+
+Run: `cd server && LOG_LEVEL=silent node --test --require ts-node/register src/routes/snapclientInstances.test.ts && npm run build`
+Expected: PASS; build OK.
+
+- [ ] **Step 9: Commit the server part**
+
+```bash
+git add server/src/test-support/fakeAlsa.ts server/src/services/snapclientDiagnostics.ts server/src/services/snapclientDiagnostics.test.ts server/src/services/snapclientInstances.ts server/src/services/snapclientInstances.test.ts shared/snapclientInstances.ts server/src/routes/snapclientInstances.ts server/src/routes/snapclientInstances.test.ts
+git commit -m "feat(snapclient): read-only diagnostics of who holds each zone's PCM" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+- [ ] **Step 10: Locale strings**
+
+Add to `client/src/locales/en/clientDashboard.json` (inside the top-level object):
+
+```json
+  "diagnostics": "Output diagnostics",
+  "diagnosticsDescription": "Read-only. Which sound output each zone uses right now and who has it open.",
+  "diagRefresh": "Refresh",
+  "diagSavedOutput": "Saved output",
+  "diagPcm": "ALSA PCM",
+  "diagSnapclientPid": "Snapclient PID",
+  "diagHolder": "Opened by",
+  "diagStream": "Format",
+  "diagFree": "Nobody",
+  "diagNotRunning": "Not running",
+  "diagStatePlaying": "Playing",
+  "diagStateIdle": "Not playing",
+  "diagStateStopped": "Stopped",
+  "diagStateMissing": "DAC missing",
+  "diagStateUnverifiable": "Can't verify (ALSA name without a fixed card)",
+  "diagSharedPcm": "{pcm} is also the output of: {others}",
+  "diagHeldByZone": "Held by the snapclient of {zone} (PID {pid})",
+  "diagHeldByProcess": "Held by another process: {process} (PID {pid})",
+  "diagDuplicateClient": "Same host ID {hostId} and instance {instance} on {server} as: {others}",
+  "diagNoZones": "No zones yet.",
+  "diagLoadFailed": "Could not read the diagnostics: {error}"
+```
+
+Add to `client/src/locales/es/clientDashboard.json`:
+
+```json
+  "diagnostics": "Diagnóstico de salidas",
+  "diagnosticsDescription": "Solo lectura. Qué salida de sonido usa ahora cada zona y quién la tiene abierta.",
+  "diagRefresh": "Actualizar",
+  "diagSavedOutput": "Salida guardada",
+  "diagPcm": "PCM ALSA",
+  "diagSnapclientPid": "PID de Snapclient",
+  "diagHolder": "Abierto por",
+  "diagStream": "Formato",
+  "diagFree": "Nadie",
+  "diagNotRunning": "No está corriendo",
+  "diagStatePlaying": "Reproduciendo",
+  "diagStateIdle": "Sin reproducción",
+  "diagStateStopped": "Detenida",
+  "diagStateMissing": "Falta el DAC",
+  "diagStateUnverifiable": "No verificable (nombre ALSA sin tarjeta fija)",
+  "diagSharedPcm": "{pcm} también es la salida de: {others}",
+  "diagHeldByZone": "Lo tiene abierto el snapclient de {zone} (PID {pid})",
+  "diagHeldByProcess": "Lo tiene abierto otro proceso: {process} (PID {pid})",
+  "diagDuplicateClient": "Mismo host ID {hostId} e instancia {instance} en {server} que: {others}",
+  "diagNoZones": "Todavía no hay zonas.",
+  "diagLoadFailed": "No se pudo leer el diagnóstico: {error}"
+```
+
+- [ ] **Step 11: Store**
+
+In `client/src/stores/snapclientInstances.ts`, add `ZoneDiagnosis` and `ZoneWarning` to the shared type import and the re-export (`export type { …, ZoneDiagnosis, ZoneWarning };`), and add inside the store:
+
+```ts
+  const diagnostics = ref<ZoneDiagnosis[]>([]);
+
+  /** Throws with the server's message; the caller shows it. */
+  async function fetchDiagnostics() {
+    const data = await fetchApi<{ zones: ZoneDiagnosis[] }>('/snapclient-instances/diagnostics');
+    diagnostics.value = data.zones;
+  }
+```
+
+and add `diagnostics, fetchDiagnostics` to the returned object.
+
+- [ ] **Step 12: Write the failing component test**
+
+`client/src/components/snapclient/__tests__/OutputDiagnostics.test.ts`:
+
+```ts
+import { describe, expect, it } from 'vitest';
+import { mount } from '@vue/test-utils';
+import OutputDiagnostics from '../OutputDiagnostics.vue';
+import { createTestI18n } from '../../../test/mountView';
+import type { ZoneDiagnosis } from '../../../stores/snapclientInstances';
+
+const base: ZoneDiagnosis = {
+  id: 'z1', name: 'Spa', savedOutput: 'pci-0000:00:14.0-usb-0:1.2:1.0', outputPort: 'USB 1.2', outputDev: 0,
+  pcm: 'hw:1,0', serviceState: 'active', snapclientPid: 500, holder: null, stream: null, state: 'idle', warnings: [],
+};
+
+function render(zones: Partial<ZoneDiagnosis>[], extra: { loading?: boolean; error?: string } = {}) {
+  return mount(OutputDiagnostics, {
+    props: { zones: zones.map(z => ({ ...base, ...z })), loading: extra.loading ?? false, error: extra.error ?? '' },
+    global: { plugins: [createTestI18n()] },
+  });
+}
+
+describe('OutputDiagnostics', () => {
+  it('running snapclient with a free PCM reads "Not playing", not an error', () => {
+    const w = render([{}]);
+    expect(w.text()).toContain('Not playing');
+    expect(w.text()).toContain('Nobody');
+    expect(w.text()).toContain('hw:1,0');
+    expect(w.text()).toContain('500');
+    expect(w.find('[data-test="diag-warning"]').exists()).toBe(false);
+  });
+
+  it('playing: shows the holder and the stream format', () => {
+    const w = render([{
+      state: 'playing',
+      holder: { pid: 500, process: 'snapclient', instanceId: 'z1', instanceName: 'Spa' },
+      stream: { format: 'S16_LE', rate: 48000, channels: 2 },
+    }]);
+    expect(w.text()).toContain('Playing');
+    expect(w.text()).toContain('snapclient (PID 500)');
+    expect(w.text()).toContain('S16_LE · 48000 Hz · 2 ch');
+  });
+
+  it('shows every warning kind', () => {
+    const w = render([{
+      warnings: [
+        { kind: 'shared-pcm', pcm: 'hw:1,0', others: [{ id: 'z2', name: 'Cocina' }] },
+        { kind: 'foreign-holder', pid: 700, process: 'pipewire', instanceName: null },
+        { kind: 'foreign-holder', pid: 600, process: 'snapclient', instanceName: 'Cocina' },
+        { kind: 'duplicate-client', hostId: 'wyse', instanceNum: 1, server: '127.0.0.1:1704', others: [{ id: 'z2', name: 'Cocina' }] },
+      ],
+    }]);
+    const text = w.findAll('[data-test="diag-warning"]').map(n => n.text());
+    expect(text).toEqual([
+      'hw:1,0 is also the output of: Cocina',
+      'Held by another process: pipewire (PID 700)',
+      'Held by the snapclient of Cocina (PID 600)',
+      'Same host ID wyse and instance 1 on 127.0.0.1:1704 as: Cocina',
+    ]);
+  });
+
+  it('stopped zone without snapclient shows "Not running"', () => {
+    const w = render([{ state: 'stopped', serviceState: 'inactive', snapclientPid: null }]);
+    expect(w.text()).toContain('Stopped');
+    expect(w.text()).toContain('Not running');
+  });
+
+  it('emits tone with the zone id and refresh', async () => {
+    const w = render([{}]);
+    await w.find('[data-test="diag-tone"]').trigger('click');
+    await w.find('[data-test="diag-refresh"]').trigger('click');
+    expect(w.emitted('tone')).toEqual([['z1']]);
+    expect(w.emitted('refresh')).toHaveLength(1);
+  });
+
+  it('shows the load error and the empty state', () => {
+    expect(render([], { error: 'boom' }).text()).toContain('Could not read the diagnostics: boom');
+    expect(render([]).text()).toContain('No zones yet.');
+  });
+});
+```
+
+Run: `cd client && npx vitest run src/components/snapclient/__tests__/OutputDiagnostics.test.ts`
+Expected: FAIL (component missing).
+
+- [ ] **Step 13: Write `OutputDiagnostics.vue`**
+
+`client/src/components/snapclient/OutputDiagnostics.vue`:
+
+```vue
+<script setup lang="ts">
+// Read-only: which ALSA PCM each zone uses now and who has it open.
+import { useI18n } from 'vue-i18n';
+import type { ZoneDiagnosis, ZoneWarning } from '../../stores/snapclientInstances';
+
+defineProps<{ zones: ZoneDiagnosis[]; loading: boolean; error: string }>();
+const emit = defineEmits<{ refresh: []; tone: [id: string] }>();
+const { t } = useI18n({ useScope: 'global' });
+
+const STATE_LABEL: Record<ZoneDiagnosis['state'], string> = {
+  playing: 'clientDashboard.diagStatePlaying',
+  idle: 'clientDashboard.diagStateIdle',
+  stopped: 'clientDashboard.diagStateStopped',
+  missing: 'clientDashboard.diagStateMissing',
+  unverifiable: 'clientDashboard.diagStateUnverifiable',
+};
+
+const STATE_CLASS: Record<ZoneDiagnosis['state'], string> = {
+  playing: 'text-success bg-success/10 border-success/20',
+  idle: 'text-text-muted bg-inset border-line',
+  stopped: 'text-text-muted bg-inset border-line',
+  missing: 'text-danger bg-danger/10 border-danger/20',
+  unverifiable: 'text-warning bg-warning/10 border-warning/20',
+};
+
+function streamText(z: ZoneDiagnosis): string {
+  if (!z.stream) return '—';
+  const parts = [
+    z.stream.format,
+    z.stream.rate ? `${z.stream.rate} Hz` : null,
+    z.stream.channels ? `${z.stream.channels} ch` : null,
+  ].filter(Boolean);
+  return parts.length ? parts.join(' · ') : '—';
+}
+
+function holderText(z: ZoneDiagnosis): string {
+  if (!z.holder) return t('clientDashboard.diagFree');
+  const who = z.holder.process ?? '?';
+  return z.holder.pid === null ? who : `${who} (PID ${z.holder.pid})`;
+}
+
+function warningText(w: ZoneWarning): string {
+  switch (w.kind) {
+    case 'shared-pcm':
+      return t('clientDashboard.diagSharedPcm', { pcm: w.pcm, others: w.others.map(o => o.name).join(', ') });
+    case 'foreign-holder':
+      return w.instanceName
+        ? t('clientDashboard.diagHeldByZone', { zone: w.instanceName, pid: w.pid })
+        : t('clientDashboard.diagHeldByProcess', { process: w.process ?? '?', pid: w.pid });
+    case 'duplicate-client':
+      return t('clientDashboard.diagDuplicateClient', {
+        hostId: w.hostId,
+        instance: w.instanceNum,
+        server: w.server,
+        others: w.others.map(o => o.name).join(', '),
+      });
+  }
+}
+</script>
+
+<template>
+  <div class="space-y-3">
+    <div class="flex justify-end">
+      <button
+        type="button"
+        data-test="diag-refresh"
+        class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-line bg-brand-surface text-xs font-semibold text-text-main hover:bg-line disabled:opacity-50"
+        :disabled="loading"
+        @click="emit('refresh')"
+      >
+        <span class="material-symbols-outlined text-[0.95rem]" :class="loading ? 'animate-spin' : ''" aria-hidden="true">refresh</span>
+        {{ t('clientDashboard.diagRefresh') }}
+      </button>
+    </div>
+
+    <p v-if="error" class="text-xs text-danger" role="alert">{{ t('clientDashboard.diagLoadFailed', { error }) }}</p>
+    <p v-else-if="zones.length === 0" class="text-xs text-text-muted">{{ t('clientDashboard.diagNoZones') }}</p>
+
+    <div v-for="z in zones" :key="z.id" class="p-3 rounded-xl bg-inset border border-line space-y-2">
+      <div class="flex items-center justify-between gap-2">
+        <p class="text-sm font-bold text-text-main truncate">{{ z.name }}</p>
+        <div class="flex items-center gap-2">
+          <span class="px-1.5 py-0.5 rounded border text-[10px] font-semibold" :class="STATE_CLASS[z.state]">{{ t(STATE_LABEL[z.state]) }}</span>
+          <button
+            type="button"
+            data-test="diag-tone"
+            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-line text-[10px] font-semibold text-text-main hover:bg-line"
+            @click="emit('tone', z.id)"
+          >
+            <span class="material-symbols-outlined text-[0.85rem]" aria-hidden="true">graphic_eq</span>
+            {{ t('clientDashboard.testTone') }}
+          </button>
+        </div>
+      </div>
+
+      <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[11px]">
+        <dt class="text-text-muted">{{ t('clientDashboard.diagSavedOutput') }}</dt>
+        <dd class="font-mono text-text-main break-all">
+          <span v-if="z.outputPort" class="font-sans font-semibold">{{ z.outputPort }} · </span>{{ z.savedOutput }}<span v-if="z.outputDev !== null"> · PCM {{ z.outputDev }}</span>
+        </dd>
+        <dt class="text-text-muted">{{ t('clientDashboard.diagPcm') }}</dt>
+        <dd class="font-mono text-text-main">{{ z.pcm ?? '—' }}</dd>
+        <dt class="text-text-muted">{{ t('clientDashboard.diagSnapclientPid') }}</dt>
+        <dd class="font-mono text-text-main">{{ z.snapclientPid ?? t('clientDashboard.diagNotRunning') }}</dd>
+        <dt class="text-text-muted">{{ t('clientDashboard.diagHolder') }}</dt>
+        <dd class="font-mono text-text-main">{{ holderText(z) }}</dd>
+        <dt class="text-text-muted">{{ t('clientDashboard.diagStream') }}</dt>
+        <dd class="font-mono text-text-main">{{ streamText(z) }}</dd>
+      </dl>
+
+      <ul v-if="z.warnings.length" class="space-y-1">
+        <li
+          v-for="(w, i) in z.warnings"
+          :key="i"
+          class="flex items-start gap-1.5 px-2 py-1 rounded-md bg-warning/10 border border-warning/20 text-warning text-[11px]"
+        >
+          <span class="material-symbols-outlined text-[0.9rem]" aria-hidden="true">warning</span>
+          <span data-test="diag-warning">{{ warningText(w) }}</span>
+        </li>
+      </ul>
+    </div>
+  </div>
+</template>
+```
+
+The `data-test="diag-warning"` sits on the message span so the icon ligature text (`warning`) is not part of it.
+
+Run: `cd client && npx vitest run src/components/snapclient/__tests__/OutputDiagnostics.test.ts`
+Expected: all PASS.
+
+- [ ] **Step 14: Wire the dashboard**
+
+In `client/src/views/ClientDashboard.vue`:
+
+Import:
+
+```ts
+import OutputDiagnostics from '../components/snapclient/OutputDiagnostics.vue';
+```
+
+Script, next to `handleInstanceTone`:
+
+```ts
+const diagLoading = ref(false);
+const diagError = ref('');
+
+async function loadDiagnostics() {
+  diagLoading.value = true;
+  diagError.value = '';
+  try {
+    await instanceStore.fetchDiagnostics();
+  } catch (err: any) {
+    diagError.value = err.message;
+  } finally {
+    diagLoading.value = false;
+  }
+}
+
+function handleDiagnosticTone(id: string) {
+  const inst = instanceStore.instances.find(i => i.id === id);
+  if (inst) void handleInstanceTone(inst);
+}
+```
+
+At the end of the `onMounted` callback add `void loadDiagnostics();`. In `handleDelete` and after a successful save in the modal (where `fetchOutputs()` is called), also call `void loadDiagnostics();`.
+
+Template: directly after the closing `</section>` of the instances section (the one whose `SectionHeader` title uses `clientDashboard.outputInstances`), still inside `<template v-if="systemStore.installedPackages.snapclient">`, add:
+
+```vue
+        <section v-if="instanceStore.instances.length > 0" class="space-y-4">
+          <SectionHeader :title="t('clientDashboard.diagnostics')" :description="t('clientDashboard.diagnosticsDescription')" />
+          <OutputDiagnostics
+            :zones="instanceStore.diagnostics"
+            :loading="diagLoading"
+            :error="diagError"
+            @refresh="loadDiagnostics"
+            @tone="handleDiagnosticTone"
+          />
+        </section>
+```
+
+Run: `cd client && npx vue-tsc -b && npx vitest run`
+Expected: no type errors; all tests PASS. If a dashboard smoke test mocks the store without `fetchDiagnostics`/`diagnostics`, add `diagnostics: []` and a resolved `fetchDiagnostics` to its mock.
+
+- [ ] **Step 15: Docs**
+
+Append to `docs/snapclient-outputs.md`, before "Useful commands on the host":
+
+```markdown
+## Output diagnostics
+
+The **Output diagnostics** section on the client dashboard is read-only.
+For each zone it shows the saved output, the ALSA PCM it resolves to now,
+the PID of its snapclient, the process that has that PCM open, and the
+format and rate in use.
+
+- **Not playing** while snapclient runs and the PCM is free is normal:
+  snapclient closes the device when nothing plays.
+- **… is also the output of: …** — two zones resolve to the same PCM.
+  One of them is on the wrong port; fix it with **Switch to physical port**
+  or by choosing another port.
+- **Held by another process** — something else (PipeWire, PulseAudio,
+  `aplay`, …) has the zone's DAC open. Stop it or exclude that card from it.
+- **Held by the snapclient of …** — another zone plays on this DAC.
+- **Same host ID … and instance …** — two zones register as the same
+  Snapserver client, so the server mixes up their groups and volumes. Give
+  one of them another host ID.
+
+Use **Test tone** on each row to check which room the zone plays in. While
+the zone itself plays, its DAC is busy and the tone reports it.
+```
+
+In `docs/api.md`, "Snapclient instances" section, add following the file's format:
+
+- `GET /api/snapclient-instances/diagnostics` — AUTH. Read-only. Response `{ zones: ZoneDiagnosis[] }`; fields `id, name, savedOutput, outputPort, outputDev, pcm, serviceState, snapclientPid, holder { pid, process, instanceId, instanceName } | null, stream { format, rate, channels } | null, state ('playing' | 'idle' | 'stopped' | 'missing' | 'unverifiable'), warnings[]` with kinds `shared-pcm`, `foreign-holder`, `duplicate-client`.
+
+- [ ] **Step 16: Commit the client part and docs**
+
+```bash
+git add client/src/stores/snapclientInstances.ts client/src/components/snapclient/OutputDiagnostics.vue client/src/components/snapclient/__tests__/OutputDiagnostics.test.ts client/src/views/ClientDashboard.vue client/src/locales/en/clientDashboard.json client/src/locales/es/clientDashboard.json docs/snapclient-outputs.md docs/api.md
+git commit -m "feat(client): show zone output diagnostics on the client dashboard" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+If a dashboard smoke test changed, add it to this commit too.
+
+---
+
 ### Task 8: Full verification
 
 **Files:** none changed unless a check fails.
@@ -3231,7 +4253,7 @@ Run from the repo root:
 
 ```bash
 npx eslint server/src client/src shared
-./scripts/check-theme-tokens.sh
+./client/scripts/check-theme-tokens.sh
 ./scripts/check-no-shell-injection.sh
 sh -n server/scripts/snapclient-launch.sh
 git ls-files -s server/scripts/snapclient-launch.sh
@@ -3251,6 +4273,7 @@ Confirm each against the code and tests, and fix anything missing:
 - Tone uses the launcher's resolution; busy error shown (service tests).
 - Panel shows saved path and last-start PCM (`InstanceOutputSummary` tests).
 - Launcher shipped in releases (`release.yml`).
+- Diagnostics: per zone saved path, resolved PCM, snapclient PID, PCM holder, format/rate; warnings for shared PCM, foreign holder and duplicate host ID + instance; idle shows "Not playing"/«Sin reproducción» (Task 9 tests).
 
 ---
 
