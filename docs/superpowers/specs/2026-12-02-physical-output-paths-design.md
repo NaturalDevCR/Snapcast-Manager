@@ -173,7 +173,11 @@ when the DAC is missing.
 `soundcard` on create so existing scripts keep working. Update of a legacy
 row may keep its `soundcard` (name, host, port and host ID edits keep
 working) or switch to `outputPath` + `outputDev`. A new or changed
-`outputPath` must currently exist in the listing.
+`outputPath` must currently exist in the listing, must not be used by
+another instance, and requires `confirmedTone: true` in the body (the user
+ticked "I heard the tone"); otherwise the request is rejected with 400.
+Update keeps `host_id` and `instance_num`, rewrites unit + env,
+`daemon-reload`, restarts if enabled.
 
 **Tone (`POST /snapclient-instances/:id/tone`, `POST
 /snapclient-instances/outputs/tone` with `{ outputPath, outputDev }`):**
