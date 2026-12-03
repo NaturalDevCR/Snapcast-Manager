@@ -63,6 +63,7 @@
   "controlFailedStop": "Error al detener \"{name}\": ",
   "controlFailedRestart": "Error al reiniciar \"{name}\": ",
   "snapclientReinstalled": "¡snapclient reinstalado correctamente!",
+  "snapclientInstalled": "¡snapclient instalado correctamente!",
   "snapclientUpdated": "¡snapclient actualizado correctamente!",
   "failedToast": "Error: ",
   "snapclientUninstalled": "¡snapclient desinstalado correctamente!",

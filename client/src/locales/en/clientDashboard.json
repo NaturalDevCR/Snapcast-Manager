@@ -63,6 +63,7 @@
   "controlFailedStop": "Failed to stop \"{name}\": ",
   "controlFailedRestart": "Failed to restart \"{name}\": ",
   "snapclientReinstalled": "snapclient reinstalled successfully!",
+  "snapclientInstalled": "snapclient installed successfully!",
   "snapclientUpdated": "snapclient updated successfully!",
   "failedToast": "Failed: ",
   "snapclientUninstalled": "snapclient uninstalled successfully!",

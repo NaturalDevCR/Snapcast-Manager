@@ -24,6 +24,52 @@ describe('ClientDashboard.vue', () => {
     expect(wrapper.text()).toContain('No instalado');
   });
 
+  // The page used to show snapclient as missing until a manual reload:
+  // nothing refreshed the card, the instance list or the outputs after the
+  // install job.
+  it('refreshes the package card and the instance list after installing snapclient', async () => {
+    const wrapper = await mountSmokeTest(ClientDashboard, '/client');
+    const systemStore = useSystemStore();
+    const instanceStore = useSnapclientInstancesStore();
+    systemStore.installedPackages.snapclient = false;
+    await nextTick();
+
+    const install = vi.spyOn(systemStore, 'installPackage').mockImplementation(async () => {
+      systemStore.installedPackages.snapclient = true;
+    });
+    const refresh = vi.spyOn(systemStore, 'refreshAll').mockResolvedValue();
+    const fetchInstances = vi.spyOn(instanceStore, 'fetchInstances').mockResolvedValue();
+    const fetchOutputs = vi.spyOn(instanceStore, 'fetchOutputs').mockResolvedValue(undefined as any);
+
+    const button = wrapper.findAll('button').find((b) => b.text() === 'Install Snapclient');
+    expect(button).toBeDefined();
+    await button!.trigger('click');
+    await flushPromises();
+
+    expect(install).toHaveBeenCalledWith('snapclient');
+    expect(refresh).toHaveBeenCalled();
+    expect(fetchInstances).toHaveBeenCalled();
+    expect(fetchOutputs).toHaveBeenCalled();
+    expect(wrapper.text()).toContain('snapclient installed successfully!');
+  });
+
+  it('shows the error and still re-reads the package state when the install job fails', async () => {
+    const wrapper = await mountSmokeTest(ClientDashboard, '/client');
+    const systemStore = useSystemStore();
+    systemStore.installedPackages.snapclient = false;
+    await nextTick();
+
+    vi.spyOn(systemStore, 'installPackage').mockRejectedValue(new Error('boom'));
+    const refresh = vi.spyOn(systemStore, 'refreshAll').mockResolvedValue();
+
+    const button = wrapper.findAll('button').find((b) => b.text() === 'Install Snapclient');
+    await button!.trigger('click');
+    await flushPromises();
+
+    expect(refresh).toHaveBeenCalled();
+    expect(wrapper.text()).toContain('Failed: boom');
+  });
+
   // Task 31: instance deletion used to call window.confirm() directly. It
   // now opens ConfirmDestructive (type-the-name-to-confirm) instead -- this
   // is the representative real-view integration test for that primitive,
