@@ -985,12 +985,18 @@ could not play (missing port, busy device).
 
 ### `GET /api/snapclient-instances` — AUTH
 
-Lists all instances.
+Lists all instances. For a physical instance, `outputPath`/`outputDev` are
+the saved port, `outputPort` its short label, `lastStart` what the launcher
+wrote on the last start for that port (`null` if none yet, or if it was
+written for a previous port), and `mixerCard` the current ALSA card number
+as a string (for `amixer -c`). For a legacy instance the three output
+fields and `lastStart` are `null` and `mixerCard` is the card id or number
+from `soundcard`.
 
 Hand-read. Response:
 
 ```json
-{ "instances": [ { "id": "<uuid>", "name": "<instance-name>", "host": "127.0.0.1", "port": 1704, "soundcard": "hw:CARD=Headphones,DEV=0", "hostId": null, "instanceNum": 1, "enabled": true, "status": "active" } ] }
+{ "instances": [ { "id": "<uuid>", "name": "<instance-name>", "host": "127.0.0.1", "port": 1704, "soundcard": "hw:2,0", "hostId": null, "instanceNum": 1, "enabled": true, "status": "active", "outputPath": "pci-0000:00:14.0-usb-0:1.2:1.0", "outputDev": 0, "outputPort": "USB 1.2", "lastStart": { "status": "running", "path": "pci-0000:00:14.0-usb-0:1.2:1.0", "port": "USB 1.2", "dev": 0, "pcm": "hw:2,0", "at": "2026-12-02T14:32:00Z" }, "mixerCard": "2" } ] }
 ```
 
 ### `POST /api/snapclient-instances` — AUTH — **Zod** (`createSnapclientInstanceBodySchema`)
@@ -1041,11 +1047,18 @@ Request body:
 Response:
 
 ```json
-{ "instance": { "id": "<uuid>", "name": "<instance-name>", "host": "127.0.0.1", "port": 1704, "soundcard": "hw:CARD=Headphones,DEV=0", "hostId": null, "instanceNum": 1, "enabled": true, "status": "active", "outputPath": "pci-0000:00:14.0-usb-0:1.2:1.0", "outputDev": 0, "outputPort": "USB 1.2", "lastStart": null, "mixerCard": "A_1" } }
+{ "instance": { "id": "<uuid>", "name": "<instance-name>", "host": "127.0.0.1", "port": 1704, "soundcard": "hw:2,0", "hostId": null, "instanceNum": 1, "enabled": true, "status": "active", "outputPath": "pci-0000:00:14.0-usb-0:1.2:1.0", "outputDev": 0, "outputPort": "USB 1.2", "lastStart": null, "mixerCard": "2" } }
 ```
 
+For a physical instance `soundcard` is the `hw:N,D` resolved when the port
+was saved; it is informational (the launcher resolves the port on every
+start). A `soundcard` sent to a physical instance is ignored, and so are
+`outputPath`/`outputDev` set to `null`: there is no switch back from a port
+to a name, and a GET-then-PUT of a whole object keeps working.
+
 Errors: `404` "Instance not found". `400` `{ "error" }` when the service
-rejects the port (not connected, in use, tone not confirmed).
+rejects the port (not connected, in use by another instance, tone not
+confirmed).
 
 ### `DELETE /api/snapclient-instances/:id` — AUTH
 

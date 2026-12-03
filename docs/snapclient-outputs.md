@@ -58,13 +58,20 @@ the tone fails with "Device or resource busy"; stop the instance first.
 Seven identical USB DACs and the built-in jack, Snapcast Manager and
 snapclient on the host.
 
+The dashboard does not refresh by itself: reload the page, or press
+**Refresh** in Output diagnostics, to see new state. While the launcher
+waits (up to 30 s) for a missing DAC the unit is `active`, so the badge
+reads **Running**. Judge by the "Last start" line or the Output
+diagnostics, not by the badge.
+
 ### 1. Each zone alone
 
 For each zone, one at a time:
 
 1. Stop all instances.
 2. Edit the zone, choose its port, **Test tone**, confirm you heard it in
-   the right room, save.
+   the right room, save. Saving restarts the instance even if it was
+   stopped, so stop the others again, or start only this one after saving.
 3. Start only this instance and play real audio to its Snapserver group.
 4. Check the card shows `Last start: hw:N,D` and you hear it only in that
    room.
@@ -85,8 +92,11 @@ For each zone, one at a time:
 ### 3. After a reboot
 
 1. Reboot the host.
-2. Wait for all instances to show **Running**. An instance whose DAC
-   appears late waits for it (up to 30 s) and then starts normally. Only a
+2. Reload the page and check each instance's "Last start" line (or press
+   **Refresh** in Output diagnostics); the **Running** badge alone is not
+   enough, because it also shows while an instance waits for its DAC. An
+   instance whose DAC appears late waits for it (up to 30 s) and then
+   starts normally. Only a
    DAC still absent after 30 s shows "Missing DAC on <port> (waiting)";
    systemd then retries every 5 s plus the 30 s wait, so it starts by
    itself once the DAC shows up.
@@ -126,6 +136,11 @@ format and rate in use.
 - **Same host ID … and instance …** — two zones register as the same
   Snapserver client, so the server mixes up their groups and volumes. Give
   one of them another host ID.
+
+Hardware mixer levels saved by `alsactl store` follow card detection
+order, so after a reboot identical DACs may swap their hardware levels.
+Keep identical DACs at the same hardware level and adjust volume in
+Snapcast.
 
 Use **Test tone** on each row to check which room the zone plays in. While
 the zone itself plays, its DAC is busy and the tone reports it.
