@@ -15,6 +15,8 @@ import ConfirmDestructive from '../components/ui/ConfirmDestructive.vue';
 import EmptyState from '../components/ui/EmptyState.vue';
 import Button from '../components/ui/Button.vue';
 import JobLogPanel from '../components/JobLogPanel.vue';
+import OutputPicker from '../components/snapclient/OutputPicker.vue';
+import InstanceOutputSummary from '../components/snapclient/InstanceOutputSummary.vue';
 
 const { t } = useI18n({ useScope: 'global' });
 const systemStore = useSystemStore();
@@ -25,18 +27,47 @@ const instanceStore = useSnapclientInstancesStore();
 const showModal = ref(false);
 const editingInstance = ref<SnapclientInstance | null>(null);
 
-const form = ref({ name: '', host: '127.0.0.1', port: 1704, soundcard: '', hostId: '' });
+type OutputSelection = { outputPath: string; outputDev: number };
+const form = ref({ name: '', host: '127.0.0.1', port: 1704, hostId: '' });
+const output = ref<OutputSelection | null>(null);
+const outputConfirmed = ref(false);
+// A legacy (name-based) instance keeps its output unless the user opts in.
+const switchingToPhysical = ref(false);
 
-function openCreate() {
+const isLegacyEdit = computed(() => !!editingInstance.value && !editingInstance.value.outputPath);
+const showPicker = computed(() => !isLegacyEdit.value || switchingToPhysical.value);
+
+const outputChanged = computed(() => {
+  const inst = editingInstance.value;
+  if (!output.value) return false;
+  return !inst || inst.outputPath !== output.value.outputPath || inst.outputDev !== output.value.outputDev;
+});
+
+const canSave = computed(() => {
+  if (!form.value.name || instanceStore.loading) return false;
+  if (isLegacyEdit.value && !switchingToPhysical.value) return true;
+  if (!output.value) return false;
+  return !outputChanged.value || outputConfirmed.value;
+});
+
+async function openCreate() {
   editingInstance.value = null;
-  form.value = { name: '', host: '127.0.0.1', port: 1704, soundcard: '', hostId: '' };
+  form.value = { name: '', host: '127.0.0.1', port: 1704, hostId: '' };
+  output.value = null;
+  outputConfirmed.value = false;
+  switchingToPhysical.value = false;
   showModal.value = true;
+  await instanceStore.fetchOutputs();
 }
 
-function openEdit(inst: SnapclientInstance) {
+async function openEdit(inst: SnapclientInstance) {
   editingInstance.value = inst;
-  form.value = { name: inst.name, host: inst.host, port: inst.port, soundcard: inst.soundcard, hostId: inst.hostId || '' };
+  form.value = { name: inst.name, host: inst.host, port: inst.port, hostId: inst.hostId || '' };
+  output.value = inst.outputPath !== null && inst.outputDev !== null ? { outputPath: inst.outputPath, outputDev: inst.outputDev } : null;
+  outputConfirmed.value = false;
+  switchingToPhysical.value = false;
   showModal.value = true;
+  await instanceStore.fetchOutputs();
 }
 
 function closeModal() {
@@ -44,44 +75,42 @@ function closeModal() {
   editingInstance.value = null;
 }
 
-// Available devices excluding already-used ones (except the current instance's own device)
-const availableDevices = computed(() => {
-  return instanceStore.devices.filter(d => {
-    if (!d.inUse) return true;
-    // Allow if this device belongs to the instance being edited
-    return editingInstance.value?.soundcard === d.hwId;
-  });
-});
-
 async function submitForm() {
-  if (!form.value.name || !form.value.soundcard) {
+  if (!canSave.value) {
     uiStore.showToast(t('clientDashboard.nameAndDeviceRequired'), 'error');
     return;
   }
+  const base = {
+    name: form.value.name,
+    host: form.value.host,
+    port: form.value.port,
+    hostId: form.value.hostId || undefined,
+  };
+  const outputFields =
+    output.value && outputChanged.value
+      ? { outputPath: output.value.outputPath, outputDev: output.value.outputDev, confirmedTone: outputConfirmed.value }
+      : {};
   try {
     if (editingInstance.value) {
-      await instanceStore.updateInstance(editingInstance.value.id, {
-        name: form.value.name,
-        host: form.value.host,
-        port: form.value.port,
-        soundcard: form.value.soundcard,
-        hostId: form.value.hostId || undefined,
-      });
+      await instanceStore.updateInstance(editingInstance.value.id, { ...base, ...outputFields });
       uiStore.showToast(t('clientDashboard.instanceUpdated'), 'success');
     } else {
-      await instanceStore.createInstance({
-        name: form.value.name,
-        host: form.value.host,
-        port: form.value.port,
-        soundcard: form.value.soundcard,
-        hostId: form.value.hostId || undefined,
-      });
+      await instanceStore.createInstance({ ...base, ...outputFields });
       uiStore.showToast(t('clientDashboard.instanceCreated'), 'success');
     }
     closeModal();
-    await instanceStore.fetchDevices();
+    await Promise.all([instanceStore.fetchInstances(), instanceStore.fetchOutputs()]);
   } catch (err: any) {
     uiStore.showToast(t('clientDashboard.errorToast') + err.message, 'error');
+  }
+}
+
+async function handleInstanceTone(inst: SnapclientInstance) {
+  try {
+    const { pcm } = await instanceStore.testInstanceTone(inst.id);
+    uiStore.showToast(t('clientDashboard.tonePlayed', { pcm }), 'success');
+  } catch (err: any) {
+    uiStore.showToast(t('clientDashboard.toneFailed', { error: err.message }), 'error');
   }
 }
 
@@ -100,7 +129,7 @@ async function handleDelete() {
   try {
     await instanceStore.deleteInstance(inst.id);
     uiStore.showToast(t('clientDashboard.instanceDeleted', { name: inst.name }), 'success');
-    await instanceStore.fetchDevices();
+    await instanceStore.fetchOutputs();
   } catch (err: any) {
     uiStore.showToast(t('clientDashboard.deleteFailed') + err.message, 'error');
   } finally {
@@ -159,29 +188,25 @@ async function performUninstall() {
 // Map of instanceId → { expanded, controls, saving }
 const alsaState = ref<Record<string, { expanded: boolean; controls: AlsaControl[]; saving: boolean; saved: boolean }>>({});
 
-function cardIdFromHwId(hwId: string): string {
-  return (hwId.replace(/^hw:CARD=/, '').split(',')[0]) ?? hwId;
-}
-
 async function toggleAlsa(inst: SnapclientInstance) {
   if (!alsaState.value[inst.id]) {
     alsaState.value[inst.id] = { expanded: false, controls: [], saving: false, saved: false };
   }
   const state = alsaState.value[inst.id]!;
   state.expanded = !state.expanded;
-  if (state.expanded && state.controls.length === 0) {
-    const cardId = cardIdFromHwId(inst.soundcard);
-    state.controls = await instanceStore.fetchAlsaControls(cardId).catch(() => []);
+  if (state.expanded && state.controls.length === 0 && inst.mixerCard) {
+    state.controls = await instanceStore.fetchAlsaControls(inst.mixerCard).catch(() => []);
   }
 }
 
 async function handleAlsaChange(inst: SnapclientInstance, control: AlsaControl) {
   const state = alsaState.value[inst.id];
   if (!state) return;
+  const cardId = inst.mixerCard;
+  if (!cardId) return;
   state.saving = true;
   state.saved = false;
   try {
-    const cardId = cardIdFromHwId(inst.soundcard);
     await instanceStore.setAlsaVolume(cardId, control.name, control.percent);
     state.saved = true;
     setTimeout(() => { if (state) state.saved = false; }, 2000);
@@ -195,7 +220,7 @@ async function handleAlsaChange(inst: SnapclientInstance, control: AlsaControl) 
 onMounted(async () => {
   await systemStore.refreshAll();
   if (systemStore.installedPackages.snapclient) {
-    await Promise.all([instanceStore.fetchInstances(), instanceStore.fetchDevices()]);
+    await Promise.all([instanceStore.fetchInstances(), instanceStore.fetchOutputs()]);
   }
 });
 </script>
@@ -315,13 +340,10 @@ onMounted(async () => {
                   <span class="text-xs font-mono text-brand-primary">{{ inst.instanceNum }}</span>
                 </div>
                 <!-- Soundcard -->
-                <div class="p-2.5 rounded-xl bg-inset border border-line">
-                  <span class="text-[10px] font-bold text-text-muted uppercase tracking-wider block mb-1">{{ t('clientDashboard.audioOutput') }}</span>
-                  <span class="text-[11px] font-mono text-brand-primary break-all">{{ inst.soundcard }}</span>
-                </div>
+                <InstanceOutputSummary :instance="inst" @tone="handleInstanceTone(inst)" />
 
                 <!-- ALSA Mixer toggle + panel -->
-                <div class="rounded-xl border border-line overflow-hidden">
+                <div v-if="inst.mixerCard" class="rounded-xl border border-line overflow-hidden">
                   <button
                     @click="toggleAlsa(inst)"
                     class="w-full flex items-center justify-between px-3 py-2 bg-inset hover:bg-line transition-colors"
@@ -405,30 +427,24 @@ onMounted(async () => {
                 <input v-model="form.name" type="text" :placeholder="t('clientDashboard.namePlaceholder')" class="w-full bg-inset border border-line rounded-xl px-4 py-2.5 text-sm text-text-main placeholder:text-text-muted/60 focus:outline-none focus:border-brand-primary/50" />
               </div>
 
-              <!-- Audio Device -->
+              <!-- Audio output -->
               <div>
                 <label class="text-[10px] font-semibold text-text-muted uppercase tracking-wider block mb-1.5">{{ t('clientDashboard.audioOutputDevice') }}</label>
-                <div v-if="instanceStore.devices.length === 0" class="p-3 rounded-xl bg-inset border border-line text-xs text-text-muted italic">{{ t('clientDashboard.noAlsaDevices') }}</div>
-                <div v-else class="space-y-2 max-h-48 overflow-y-auto pr-1">
-                  <label v-for="d in availableDevices" :key="d.hwId"
-                    :class="[
-                      'flex items-start gap-3 p-3 rounded-xl border cursor-pointer transition-all',
-                      d.inUse && d.hwId !== form.soundcard
-                        ? 'border-line bg-inset opacity-40 cursor-not-allowed'
-                        : form.soundcard === d.hwId
-                          ? 'border-brand-primary/50 bg-brand-primary/10'
-                          : 'border-line bg-inset hover:border-brand-primary/30 hover:bg-line'
-                    ]"
-                  >
-                    <input type="radio" :value="d.hwId" v-model="form.soundcard" :disabled="d.inUse && d.hwId !== form.soundcard" class="mt-0.5 accent-brand-primary" />
-                    <div class="flex-1 min-w-0">
-                      <p class="text-xs font-bold text-text-main truncate">{{ d.cardName }}</p>
-                      <p class="text-[10px] text-text-muted">{{ d.deviceName }}</p>
-                      <p class="text-[10px] font-mono text-brand-primary mt-0.5">{{ d.hwId }}</p>
-                      <span v-if="d.inUse && d.hwId !== form.soundcard" class="inline-block mt-1 px-1.5 py-0.5 bg-danger/10 border border-danger/20 text-danger text-[10px] font-semibold rounded uppercase">{{ t('clientDashboard.inUse') }}</span>
-                    </div>
-                  </label>
+                <div v-if="isLegacyEdit && !switchingToPhysical" class="p-3 rounded-xl bg-inset border border-line space-y-2">
+                  <p class="text-[11px] font-mono text-brand-primary break-all">{{ editingInstance?.soundcard }}</p>
+                  <span class="block w-fit px-1.5 py-0.5 rounded bg-warning/10 border border-warning/20 text-warning text-[10px] font-semibold">{{ t('clientDashboard.byNameBadge') }}</span>
+                  <button type="button" data-test="switch-to-physical" class="px-3 py-1.5 rounded-lg border border-line bg-brand-surface text-xs font-semibold text-text-main hover:bg-line" @click="switchingToPhysical = true">
+                    {{ t('clientDashboard.switchToPhysical') }}
+                  </button>
                 </div>
+                <OutputPicker
+                  v-if="showPicker"
+                  v-model="output"
+                  v-model:confirmed="outputConfirmed"
+                  :outputs="instanceStore.outputs"
+                  :instance-id="editingInstance?.id ?? null"
+                  :zone-name="form.name"
+                />
               </div>
 
               <!-- Host + Port -->
@@ -456,7 +472,7 @@ onMounted(async () => {
 
             <div class="flex gap-3 px-6 pb-6">
               <button @click="closeModal" class="flex-1 py-3 bg-inset hover:bg-line text-text-muted hover:text-text-main border border-line rounded-xl text-xs font-semibold transition-all">{{ t('clientDashboard.cancel') }}</button>
-              <button @click="submitForm" :disabled="!form.name || !form.soundcard || instanceStore.loading" class="flex-1 py-3 bg-brand-primary hover:bg-brand-primary/80 text-white rounded-xl text-xs font-semibold transition-all shadow-xl shadow-brand-primary/30 border border-brand-primary/50 disabled:opacity-50 active:scale-95">
+              <button @click="submitForm" :disabled="!canSave" class="flex-1 py-3 bg-brand-primary hover:bg-brand-primary/80 text-white rounded-xl text-xs font-semibold transition-all shadow-xl shadow-brand-primary/30 border border-brand-primary/50 disabled:opacity-50 active:scale-95">
                 {{ editingInstance ? t('clientDashboard.saveChanges') : t('clientDashboard.createInstance') }}
               </button>
             </div>
