@@ -8,6 +8,16 @@ each `release.yml` run (see .github/workflows/release.yml) -- do not hand
 edit entries below; amend the source commit message instead and
 regenerate.
 
+## [0.6.0] - 2026-12-03
+
+### 🚀 Features
+
+- *(api)* Add an ALSA mixer API for every playback control
+- *(client)* Add an ALSA mixer page with every playback control
+
+### 📚 Documentation
+
+- Add ALSA mixer page design
 ## [0.5.1] - 2026-12-03
 
 ### 🚀 Features
