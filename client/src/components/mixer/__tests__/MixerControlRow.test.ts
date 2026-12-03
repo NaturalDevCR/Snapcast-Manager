@@ -69,6 +69,22 @@ describe('MixerControlRow', () => {
     expect(last(w)).toEqual([{ name: 'Headphone', index: 0, percent: 55 }]);
   });
 
+  // The row is unmounted when the page switches cards; a drag value still
+  // waiting for the throttle would otherwise be applied to the new card.
+  it('drops a throttled drag value when it is unmounted', async () => {
+    vi.useFakeTimers();
+    const onChange = vi.fn();
+    const w = mount(MixerControlRow, { props: { control: headphone, onChange }, global: { plugins: [createTestI18n()] } });
+    const slider = w.find('[data-test="volume"]');
+    for (const v of ['40', '50']) {
+      (slider.element as HTMLInputElement).value = v;
+      await slider.trigger('input');
+    }
+    w.unmount();
+    vi.advanceTimersByTime(200);
+    expect(onChange.mock.calls).toEqual([[{ name: 'Headphone', index: 0, percent: 40 }]]);
+  });
+
   it('Adjust L/R sends one value per channel', async () => {
     const w = mountRow(headphone);
     await w.find('[data-test="toggle-channels"]').trigger('click');

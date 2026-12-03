@@ -53,9 +53,11 @@ function flush() {
   emit('change', pending);
   pending = null;
 }
+// The page unmounts rows when it switches cards. A drag value still waiting
+// here is dropped: emitted now, the page would apply it to the new card.
 onBeforeUnmount(() => {
   if (timer) clearTimeout(timer);
-  flush();
+  pending = null;
 });
 
 function onTogether(event: Event, final: boolean) {
