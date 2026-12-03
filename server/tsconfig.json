@@ -22,7 +22,8 @@
   },
   "exclude": [
     "node_modules",
-    "src/**/*.test.ts"
+    "src/**/*.test.ts",
+    "src/test-support/**"
   ],
   // Required so `tsc -b` resolves `@shared/*` against shared/'s compiled
   // declaration output rather than pulling its .ts sources directly into

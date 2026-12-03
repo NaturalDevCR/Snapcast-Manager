@@ -1,20 +1,28 @@
 import express, { Request, Response } from 'express';
-import { snapclientInstanceService } from '../services/snapclientInstances';
+import { snapclientInstanceService, OutputSelectionError, ToneError } from '../services/snapclientInstances';
 import { authenticateToken } from '../auth';
 import { validate, ValidatedRequest } from '../middleware/validate';
 import {
   controlSnapclientInstanceParamsSchema,
   createSnapclientInstanceBodySchema,
   setAlsaVolumeBodySchema,
+  testOutputToneBodySchema,
 } from '../schemas/snapclientInstances';
 import type {
   ControlSnapclientInstanceParams,
   CreateSnapclientInstanceInput,
   SetAlsaVolumeInput,
+  TestOutputToneInput,
 } from '@shared/snapclientInstances';
 
 const router = express.Router();
 router.use(authenticateToken);
+
+function sendError(res: Response, err: any) {
+  if (err instanceof OutputSelectionError) return res.status(400).json({ error: err.message });
+  if (err instanceof ToneError) return res.status(409).json({ error: err.message, pcm: err.pcm });
+  return res.status(500).json({ error: err.message });
+}
 
 router.get('/devices', async (_req: Request, res: Response) => {
   try {
@@ -27,6 +35,45 @@ router.get('/devices', async (_req: Request, res: Response) => {
     res.json({ devices: devicesWithUsage });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+// Physical ports under /dev/snd/by-path, with the instance using each one.
+router.get('/outputs', async (_req: Request, res: Response) => {
+  try {
+    res.json({ outputs: await snapclientInstanceService.listOutputs() });
+  } catch (err: any) {
+    sendError(res, err);
+  }
+});
+
+// Read-only: the PCM each zone uses now and which process holds it.
+router.get('/diagnostics', async (_req: Request, res: Response) => {
+  try {
+    res.json({ zones: await snapclientInstanceService.diagnoseZones() });
+  } catch (err: any) {
+    sendError(res, err);
+  }
+});
+
+// Test tone on a port before saving it.
+router.post('/outputs/tone', validate({ body: testOutputToneBodySchema }), async (req: Request, res: Response) => {
+  try {
+    const { outputPath, outputDev } = (req as ValidatedRequest<TestOutputToneInput>).validated.body;
+    res.json(await snapclientInstanceService.testOutputTone(outputPath, outputDev));
+  } catch (err: any) {
+    sendError(res, err);
+  }
+});
+
+// Test tone on an instance's own output.
+router.post('/:id/tone', async (req: Request, res: Response) => {
+  try {
+    const result = await snapclientInstanceService.testInstanceTone(req.params.id);
+    if (!result) return res.status(404).json({ error: 'Instance not found' });
+    res.json(result);
+  } catch (err: any) {
+    sendError(res, err);
   }
 });
 
@@ -47,7 +94,7 @@ router.post('/', validate({ body: createSnapclientInstanceBodySchema }), async (
     const instance = await snapclientInstanceService.createInstance(data);
     res.json({ instance });
   } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    sendError(res, err);
   }
 });
 
@@ -63,7 +110,7 @@ router.put('/:id', async (req: Request, res: Response) => {
     if (!instance) return res.status(404).json({ error: 'Instance not found' });
     res.json({ instance });
   } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    sendError(res, err);
   }
 });
 

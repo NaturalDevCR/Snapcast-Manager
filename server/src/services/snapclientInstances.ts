@@ -23,7 +23,7 @@
 
 import { randomUUID } from 'crypto';
 import db from '../database';
-import { run, needsSudo } from '../platform/exec';
+import { run, needsSudo, ExecError } from '../platform/exec';
 import {
   control as systemdControl,
   activeState,
@@ -32,6 +32,23 @@ import {
   assertValidUnitName,
 } from '../platform/systemd';
 import { installPrivilegedFile } from '../platform/files';
+import {
+  buildToneSamples,
+  canonicalOutputPath,
+  cardNumberForId,
+  cardNumberForPath,
+  isAudioOutputDevice,
+  isValidOutputPath,
+  LAUNCH_STATE_DIR,
+  LAUNCHER_PATH,
+  listPhysicalOutputs,
+  portLabel,
+  readLaunchState,
+  TONE,
+  type LastStart,
+  type PhysicalOutput,
+} from './snapclientOutputs';
+import { diagnoseZones as buildDiagnosis, HW_NAME, type ZoneDiagnosis } from './snapclientDiagnostics';
 
 export interface SnapclientInstance {
   id: string;
@@ -42,7 +59,77 @@ export interface SnapclientInstance {
   hostId: string | null;
   instanceNum: number;
   enabled: boolean;
+  outputPath: string | null;
+  outputDev: number | null;
   status?: string;
+}
+
+export interface SnapclientInstanceView extends SnapclientInstance {
+  status: string;
+  outputPort: string | null;
+  lastStart: LastStart | null;
+  mixerCard: string | null;
+}
+
+export interface InstanceInput {
+  name: string;
+  host: string;
+  port: number;
+  hostId?: string;
+  soundcard?: string;
+  outputPath?: string;
+  outputDev?: number;
+  confirmedTone?: boolean;
+}
+
+export interface PhysicalOutputView extends PhysicalOutput {
+  inUseBy: { id: string; name: string } | null;
+}
+
+/** A rejected output choice; routes map it to HTTP 400. */
+export class OutputSelectionError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'OutputSelectionError';
+  }
+}
+
+/** Turns the unique-index violation of two zones on one port into a rejected choice. */
+function mapOutputConflict(err: unknown): unknown {
+  const e = err as { code?: string; message?: string };
+  if (e?.code === 'SQLITE_CONSTRAINT_UNIQUE' && /output_path/.test(e.message ?? '')) {
+    return new OutputSelectionError('This output is already used by another instance.');
+  }
+  return err;
+}
+
+/** A test tone that could not play; `pcm` is set once the output resolved. */
+export class ToneError extends Error {
+  constructor(message: string, readonly pcm: string | null = null) {
+    super(message);
+    this.name = 'ToneError';
+  }
+}
+
+type StoredInstance = Omit<SnapclientInstance, 'status'>;
+
+function rowToInstance(r: any): StoredInstance {
+  return {
+    id: r.id,
+    name: r.name,
+    host: r.host,
+    port: r.port,
+    soundcard: r.soundcard,
+    hostId: r.host_id,
+    instanceNum: r.instance_num ?? 1,
+    enabled: r.enabled === 1,
+    outputPath: r.output_path ?? null,
+    outputDev: r.output_dev ?? null,
+  };
+}
+
+function isPhysical(instance: StoredInstance): instance is StoredInstance & { outputPath: string; outputDev: number } {
+  return instance.outputPath != null && instance.outputDev != null;
 }
 
 export interface AlsaControl {
@@ -75,7 +162,36 @@ function unitName(id: string): string {
   return `snapclient-manager-${id}.service`;
 }
 
-function buildServiceContent(instance: Omit<SnapclientInstance, 'status'>): string {
+export function buildServiceContent(instance: StoredInstance): string {
+  if (isPhysical(instance)) {
+    // The launcher resolves the port to hw:N,D on every start (boot,
+    // manual start, systemd's automatic restart). RuntimeDirectory holds
+    // its state file; Preserve keeps it after a failure so the panel can
+    // show why the instance is not playing.
+    return `[Unit]
+Description=Snapcast client - ${instance.name}
+After=network-online.target sound.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=${envFileName(instance.id)}
+RuntimeDirectory=snapclient-manager/${instance.id}
+RuntimeDirectoryPreserve=yes
+ExecStart=${LAUNCHER_PATH}
+Restart=on-failure
+RestartSec=5
+# The launcher exits 143 when systemd stops it; that is a clean stop, not a
+# failure. Exit 2 (invalid input) and 3 (link is not a sound card) cannot
+# heal by themselves, so they must not restart every 5 s. Exits 4, 5 and 6
+# (PCM missing, port missing, port moved) still restart.
+SuccessExitStatus=143
+RestartPreventExitStatus=2 3
+
+[Install]
+WantedBy=multi-user.target
+`;
+  }
   return `[Unit]
 Description=Snapcast client - ${instance.name}
 After=network-online.target sound.target
@@ -93,16 +209,123 @@ WantedBy=multi-user.target
 `;
 }
 
-function buildEnvContent(instance: Omit<SnapclientInstance, 'status'>): string {
+export function buildEnvContent(instance: StoredInstance): string {
   // Always set --hostID (user-provided or instance's own unique DB id) so each
   // instance registers as a distinct client on the snapserver even on the same machine.
   // Always set --instance N so the snapserver shows the correct instance number.
   const hostId = instance.hostId || instance.id;
+  if (isPhysical(instance)) {
+    const opts = `-h ${instance.host} -p ${instance.port} --hostID ${hostId} --instance ${instance.instanceNum}`;
+    return `# Snapclient instance: ${instance.name}\nSNAPCLIENT_OPTS="${opts}"\nSNAPCLIENT_OUTPUT_PATH="${instance.outputPath}"\nSNAPCLIENT_OUTPUT_DEV="${instance.outputDev}"\n`;
+  }
   const opts = `-h ${instance.host} -p ${instance.port} -s ${instance.soundcard} --hostID ${hostId} --instance ${instance.instanceNum}`;
   return `# Snapclient instance: ${instance.name}\nSNAPCLIENT_OPTS="${opts}"\n`;
 }
 
 export class SnapclientInstanceService {
+  constructor(
+    private readonly alsaRoot = '/',
+    private readonly stateDir = LAUNCH_STATE_DIR,
+  ) {}
+
+  /** Read-only: the PCM each zone uses now and who holds it. */
+  async diagnoseZones(): Promise<ZoneDiagnosis[]> {
+    const rows = (db.prepare('SELECT * FROM snapclient_instances ORDER BY created_at ASC').all() as any[]).map(rowToInstance);
+    const zones = await Promise.all(
+      rows.map(async r => ({ ...r, status: (await this.getInstanceStatus(r.id)) ?? 'unknown' })),
+    );
+    return buildDiagnosis(zones, this.alsaRoot);
+  }
+
+  /** Physical ports with the instance using each one, if any. */
+  async listOutputs(): Promise<PhysicalOutputView[]> {
+    const outputs = await listPhysicalOutputs(this.alsaRoot);
+    const rows = (db.prepare('SELECT * FROM snapclient_instances ORDER BY created_at ASC').all() as any[]).map(rowToInstance);
+    const legacyCards = new Map<string, number | null>();
+    for (const inst of rows) {
+      const m = HW_NAME.exec(inst.soundcard);
+      if (!isPhysical(inst) && m && !legacyCards.has(m[1])) {
+        legacyCards.set(m[1], /^\d+$/.test(m[1]) ? parseInt(m[1], 10) : await cardNumberForId(m[1], this.alsaRoot));
+      }
+    }
+    return outputs.map(o => {
+      const user = rows.find(inst => {
+        if (isPhysical(inst)) {
+          return canonicalOutputPath(inst.outputPath) === canonicalOutputPath(o.path) && inst.outputDev === o.device;
+        }
+        const m = HW_NAME.exec(inst.soundcard);
+        return !!m && legacyCards.get(m[1]) === o.cardNumber && parseInt(m[2], 10) === o.device;
+      });
+      return { ...o, inUseBy: user ? { id: user.id, name: user.name } : null };
+    });
+  }
+
+  /**
+   * Decides the output columns for a create (row = null) or update.
+   * A new or changed port must be connected now, unused by another
+   * instance, and confirmed by the user after the test tone.
+   */
+  private async chooseOutput(
+    data: Partial<InstanceInput>,
+    row: StoredInstance | null,
+  ): Promise<{ soundcard: string; outputPath: string | null; outputDev: number | null }> {
+    // null counts as absent so a GET-then-PUT of a whole object works;
+    // there is no switch back from a port to a name.
+    if (data.outputPath == null) {
+      if (row) {
+        return isPhysical(row)
+          ? { soundcard: row.soundcard, outputPath: row.outputPath, outputDev: row.outputDev }
+          : { soundcard: data.soundcard ?? row.soundcard, outputPath: null, outputDev: null };
+      }
+      if (!data.soundcard) throw new OutputSelectionError('Choose an output for this instance.');
+      return { soundcard: data.soundcard, outputPath: null, outputDev: null };
+    }
+
+    const dev = data.outputDev;
+    if (!isValidOutputPath(data.outputPath) || dev === undefined || !Number.isInteger(dev) || dev < 0) {
+      throw new OutputSelectionError('Invalid output port.');
+    }
+    const outputPath = canonicalOutputPath(data.outputPath);
+    if (row && isPhysical(row) && canonicalOutputPath(row.outputPath) === outputPath && row.outputDev === dev) {
+      return { soundcard: row.soundcard, outputPath: row.outputPath, outputDev: row.outputDev };
+    }
+    if (data.confirmedTone !== true) {
+      throw new OutputSelectionError('Play the test tone on the new output and confirm you heard it before saving.');
+    }
+    const output = (await this.listOutputs()).find(o => canonicalOutputPath(o.path) === outputPath && o.device === dev);
+    if (!output) {
+      throw new OutputSelectionError(`Output ${portLabel(outputPath)} (PCM ${dev}) is not connected right now.`);
+    }
+    if (output.inUseBy && output.inUseBy.id !== row?.id) {
+      throw new OutputSelectionError(`Output ${output.port} is already used by ${output.inUseBy.name}.`);
+    }
+    return { soundcard: output.pcm, outputPath, outputDev: dev };
+  }
+
+  private async toView(instance: StoredInstance): Promise<SnapclientInstanceView> {
+    let mixerCard: string | null;
+    let lastStart: LastStart | null = null;
+    if (isPhysical(instance)) {
+      const n = await cardNumberForPath(instance.outputPath, this.alsaRoot);
+      mixerCard = n === null ? null : String(n);
+      // A state file written for the port or PCM the instance used before a
+      // switch would show the old output.
+      const last = await readLaunchState(instance.id, this.stateDir);
+      if (last && canonicalOutputPath(last.path) === canonicalOutputPath(instance.outputPath) && last.dev === instance.outputDev) {
+        lastStart = last;
+      }
+    } else {
+      mixerCard = HW_NAME.exec(instance.soundcard)?.[1] ?? null;
+    }
+    return {
+      ...instance,
+      status: (await this.getInstanceStatus(instance.id)) ?? 'unknown',
+      outputPort: isPhysical(instance) ? portLabel(instance.outputPath) : null,
+      lastStart,
+      mixerCard,
+    };
+  }
+
   /**
    * Resolves `id` against the database FIRST, before any privileged
    * operation builds a unit name from it. Returns the raw DB row, or
@@ -126,6 +349,67 @@ export class SnapclientInstanceService {
     return row ?? null;
   }
 
+  /** hw:N,D for a port, resolved by the same launcher snapclient uses. */
+  private async resolvePcm(outputPath: string, outputDev: number): Promise<string> {
+    try {
+      const { stdout } = await run('sh', [LAUNCHER_PATH, '--resolve'], {
+        timeoutMs: 5_000,
+        env: {
+          SNAPCLIENT_OUTPUT_PATH: outputPath,
+          SNAPCLIENT_OUTPUT_DEV: String(outputDev),
+          SNAPCLIENT_LAUNCH_ROOT: this.alsaRoot === '/' ? '' : this.alsaRoot,
+          RUNTIME_DIRECTORY: '',
+        },
+      });
+      return stdout.trim();
+    } catch (err) {
+      if (err instanceof ExecError) {
+        const reason = err.stderr.replace(/^snapclient-launch: /gm, '').trim() || err.message;
+        throw new ToneError(`${portLabel(outputPath)}: ${reason}`);
+      }
+      throw err;
+    }
+  }
+
+  private async playTone(pcm: string): Promise<void> {
+    try {
+      await run(
+        'aplay',
+        ['-q', '-t', 'raw', '-D', pcm, '-f', 'S16_LE', '-r', String(TONE.sampleRate), '-c', String(TONE.channels), '-'],
+        { input: buildToneSamples(), timeoutMs: 10_000 },
+      );
+    } catch (err) {
+      if (err instanceof ExecError) {
+        const message = err.stderr.trim() || err.message;
+        const hint = /busy/i.test(message) ? ' Stop the instance that uses this output to test it.' : '';
+        throw new ToneError(`${message}${hint}`, pcm);
+      }
+      throw err;
+    }
+  }
+
+  /** Tone on an instance's own output. `null` if the instance does not exist. */
+  async testInstanceTone(id: string): Promise<{ pcm: string } | null> {
+    const row = this.getRow(id);
+    if (!row) return null;
+    const instance = rowToInstance(row);
+    const pcm = isPhysical(instance)
+      ? await this.resolvePcm(instance.outputPath, instance.outputDev)
+      : instance.soundcard;
+    await this.playTone(pcm);
+    return { pcm };
+  }
+
+  /** Tone on a port before saving it. Only plain by-path names are accepted. */
+  async testOutputTone(outputPath: string, outputDev: number): Promise<{ pcm: string }> {
+    if (!isValidOutputPath(outputPath) || !Number.isInteger(outputDev) || outputDev < 0) {
+      throw new ToneError('Invalid output port.');
+    }
+    const pcm = await this.resolvePcm(canonicalOutputPath(outputPath), outputDev);
+    await this.playTone(pcm);
+    return { pcm };
+  }
+
   /** Best-effort `mkdir -p ENV_DIR`, sudo-prefixed via argv when needed. */
   private async ensureEnvDir(): Promise<void> {
     try {
@@ -139,7 +423,7 @@ export class SnapclientInstanceService {
     }
   }
 
-  private async writeFiles(instance: Omit<SnapclientInstance, 'status'>): Promise<void> {
+  private async writeFiles(instance: StoredInstance): Promise<void> {
     await this.ensureEnvDir();
     await installPrivilegedFile(envFileName(instance.id), buildEnvContent(instance), { mode: 0o644 });
     await installPrivilegedFile(serviceFileName(instance.id), buildServiceContent(instance), { mode: 0o644 });
@@ -177,43 +461,39 @@ export class SnapclientInstanceService {
     return (result?.max ?? 0) + 1;
   }
 
-  async listInstances(): Promise<SnapclientInstance[]> {
+  async listInstances(): Promise<SnapclientInstanceView[]> {
     const rows = db.prepare('SELECT * FROM snapclient_instances ORDER BY created_at ASC').all() as any[];
-    return Promise.all(rows.map(async r => ({
-      id: r.id,
-      name: r.name,
-      host: r.host,
-      port: r.port,
-      soundcard: r.soundcard,
-      hostId: r.host_id,
-      instanceNum: r.instance_num ?? 1,
-      enabled: r.enabled === 1,
-      status: (await this.getInstanceStatus(r.id)) ?? 'unknown',
-    })));
+    return Promise.all(rows.map(r => this.toView(rowToInstance(r))));
   }
 
-  async createInstance(data: { name: string; host: string; port: number; soundcard: string; hostId?: string }): Promise<SnapclientInstance> {
+  async createInstance(data: InstanceInput): Promise<SnapclientInstanceView> {
+    const output = await this.chooseOutput(data, null);
     // randomUUID() (Task 8): the previous `inst-${Date.now()}` scheme could
     // collide when two instances were created within the same millisecond,
-    // or across a clock change. No migration of existing rows is needed --
-    // this only changes what NEW rows get; existing `inst-<timestamp>` ids
-    // keep working unchanged (their unit/env files are already named after
-    // those ids and nothing here renames existing files).
+    // or across a clock change. Existing `inst-<timestamp>` ids keep working.
     const id = randomUUID();
     const instanceNum = this.getNextInstanceNum();
-    db.prepare(
-      'INSERT INTO snapclient_instances (id, name, host, port, soundcard, host_id, instance_num) VALUES (?, ?, ?, ?, ?, ?, ?)'
-    ).run(id, data.name, data.host, data.port, data.soundcard, data.hostId || null, instanceNum);
+    // The unique index on (output_path, output_dev) decides a race between
+    // two creates; this runs before any unit or env file is written.
+    try {
+      db.prepare(
+        'INSERT INTO snapclient_instances (id, name, host, port, soundcard, host_id, instance_num, output_path, output_dev) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      ).run(id, data.name, data.host, data.port, output.soundcard, data.hostId || null, instanceNum, output.outputPath, output.outputDev);
+    } catch (err) {
+      throw mapOutputConflict(err);
+    }
 
-    const instance: Omit<SnapclientInstance, 'status'> = {
+    const instance: StoredInstance = {
       id,
       name: data.name,
       host: data.host || '127.0.0.1',
       port: data.port || 1704,
-      soundcard: data.soundcard,
+      soundcard: output.soundcard,
       hostId: data.hostId || null,
       instanceNum,
       enabled: true,
+      outputPath: output.outputPath,
+      outputDev: output.outputDev,
     };
 
     await this.writeFiles(instance);
@@ -224,34 +504,42 @@ export class SnapclientInstanceService {
       console.warn(`Instance ${id} start warning: ${err.message}`);
     });
 
-    return { ...instance, status: (await this.getInstanceStatus(id)) ?? 'unknown' };
+    return this.toView(instance);
   }
 
-  async updateInstance(id: string, data: Partial<{ name: string; host: string; port: number; soundcard: string; hostId: string }>): Promise<SnapclientInstance | null> {
+  async updateInstance(id: string, data: Partial<InstanceInput>): Promise<SnapclientInstanceView | null> {
     const row = this.getRow(id);
     if (!row) return null;
+    const current = rowToInstance(row);
+    const output = await this.chooseOutput(data, current);
 
-    const updated: Omit<SnapclientInstance, 'status'> = {
-      id,
-      name: data.name ?? row.name,
-      host: data.host ?? row.host,
-      port: data.port ?? row.port,
-      soundcard: data.soundcard ?? row.soundcard,
-      hostId: data.hostId !== undefined ? data.hostId : row.host_id,
-      instanceNum: row.instance_num ?? 1,
-      enabled: row.enabled === 1,
+    // host_id and instance_num identify this client on the snapserver;
+    // changing the output never touches them.
+    const updated: StoredInstance = {
+      ...current,
+      name: data.name ?? current.name,
+      host: data.host ?? current.host,
+      port: data.port ?? current.port,
+      hostId: data.hostId !== undefined ? data.hostId : current.hostId,
+      soundcard: output.soundcard,
+      outputPath: output.outputPath,
+      outputDev: output.outputDev,
     };
 
-    db.prepare(
-      'UPDATE snapclient_instances SET name=?, host=?, port=?, soundcard=?, host_id=? WHERE id=?'
-    ).run(updated.name, updated.host, updated.port, updated.soundcard, updated.hostId, id);
+    try {
+      db.prepare(
+        'UPDATE snapclient_instances SET name=?, host=?, port=?, soundcard=?, host_id=?, output_path=?, output_dev=? WHERE id=?'
+      ).run(updated.name, updated.host, updated.port, updated.soundcard, updated.hostId, updated.outputPath, updated.outputDev, id);
+    } catch (err) {
+      throw mapOutputConflict(err);
+    }
 
     await this.writeFiles(updated);
     const unit = unitName(id);
     assertValidUnitName(unit);
     await systemdControl(unit, 'restart').catch(() => {});
 
-    return { ...updated, status: (await this.getInstanceStatus(id)) ?? 'unknown' };
+    return this.toView(updated);
   }
 
   /** Returns `false` if `id` does not match a real instance (see `getRow()`), `true` on success. */
@@ -307,12 +595,6 @@ export class SnapclientInstanceService {
     return systemdLogs(unit, 100);
   }
 
-  /** Returns true if the device is an audio output (not HDMI/SPDIF/DisplayPort). */
-  private isAudioOutputDevice(cardName: string, deviceName: string): boolean {
-    const nonOutput = /hdmi|displayport|vc4[.\-_]?hdmi|mai\s*pcm|s\/pdif|spdif|iec958|digital\s+output/i;
-    return !nonOutput.test(cardName) && !nonOutput.test(deviceName);
-  }
-
   async listAudioDevices(): Promise<AudioDevice[]> {
     // Run both sources in parallel: aplay -l and /proc/asound (readable without audio group)
     const [aplayDevices, procDevices] = await Promise.all([
@@ -331,7 +613,7 @@ export class SnapclientInstanceService {
     }
 
     // Return only real audio output devices (exclude HDMI, SPDIF, DisplayPort, etc.)
-    return merged.filter(d => this.isAudioOutputDevice(d.cardName, d.deviceName));
+    return merged.filter(d => isAudioOutputDevice(d.cardName, d.deviceName));
   }
 
   private async getDevicesViaAplay(): Promise<AudioDevice[]> {

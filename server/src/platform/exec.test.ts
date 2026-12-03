@@ -83,6 +83,20 @@ test('run() does not hang when no input is provided and the process reads stdin'
   assert.equal(stdout, '');
 });
 
+test('run() rejects with ExecError (not an uncaught crash) when the child exits before reading a large stdin input', async () => {
+  // The child exits without reading stdin, so writing 1 MiB to its stdin pipe
+  // can fail with EPIPE. That must surface only as the ExecError from the
+  // exit status, never as an unhandled 'error' event that crashes the process.
+  await assert.rejects(
+    () => run('sh', ['-c', 'exit 3'], { input: Buffer.alloc(1024 * 1024) }),
+    (err: unknown) => {
+      if (!(err instanceof ExecError)) return false;
+      assert.equal(err.exitCode, 3);
+      return true;
+    },
+  );
+});
+
 test('run() enforces maxBuffer', async () => {
   await assert.rejects(() =>
     run(process.execPath, ['-e', "process.stdout.write('a'.repeat(2_000_000))"], {

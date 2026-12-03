@@ -46,6 +46,10 @@ function tableExists(db: Database.Database, table: string): boolean {
   return row !== undefined;
 }
 
+function indexExists(db: Database.Database, name: string): boolean {
+  return db.prepare(`SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?`).get(name) !== undefined;
+}
+
 function columnExists(db: Database.Database, table: string, column: string): boolean {
   // PRAGMA doesn't accept bound parameters for the table name; `table` is
   // always one of this file's own hardcoded literals below, never
@@ -259,6 +263,31 @@ export const migrations: Migration[] = [
       db.exec(`
         ALTER TABLE users ADD COLUMN onboarding_step INTEGER NOT NULL DEFAULT 0;
         ALTER TABLE users ADD COLUMN onboarding_dismissed INTEGER NOT NULL DEFAULT 0;
+      `);
+    },
+  },
+  {
+    version: 8,
+    name: 'snapclient_instances.output_path/output_dev (physical output ports)',
+    isApplied: db =>
+      columnExists(db, 'snapclient_instances', 'output_path') &&
+      columnExists(db, 'snapclient_instances', 'output_dev') &&
+      indexExists(db, 'idx_snapclient_instances_output'),
+    // NULL in both = legacy instance that keeps its hw:CARD=<id> soundcard.
+    // No backfill: an ID like A_1 may already point at a different DAC than
+    // the user set up, so only the user can pick the port.
+    // The partial unique index stops two zones sharing one port when two
+    // creates race; legacy rows (NULL) are exempt.
+    up: db => {
+      if (!columnExists(db, 'snapclient_instances', 'output_path')) {
+        db.exec('ALTER TABLE snapclient_instances ADD COLUMN output_path TEXT');
+      }
+      if (!columnExists(db, 'snapclient_instances', 'output_dev')) {
+        db.exec('ALTER TABLE snapclient_instances ADD COLUMN output_dev INTEGER');
+      }
+      db.exec(`
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_snapclient_instances_output
+          ON snapclient_instances(output_path, output_dev) WHERE output_path IS NOT NULL
       `);
     },
   },

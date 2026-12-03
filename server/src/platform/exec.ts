@@ -26,7 +26,7 @@ export interface RunOptions {
   /** Max combined stdout/stderr bytes before the child is killed. Default 10 MiB. */
   maxBuffer?: number;
   /** Optional data written to the child's stdin, then stdin is closed (EOF). */
-  input?: string;
+  input?: string | Buffer;
   /**
    * Extra environment variables for the child process, MERGED on top of the
    * current process's own `process.env` (never a wholesale replacement --
@@ -111,6 +111,11 @@ export function run(bin: string, args: string[], opts: RunOptions = {}): Promise
     // Always terminate stdin so a child that reads from it (e.g. `cat`)
     // doesn't hang forever when no input was provided.
     if (child.stdin) {
+      // A child that exits before reading all of its input makes the pending
+      // write fail with EPIPE. The child's exit status is already reported via
+      // the execFile callback (as ExecError), so swallow this stream error here;
+      // otherwise it is an unhandled 'error' event that crashes the server.
+      child.stdin.on('error', () => {});
       if (input !== undefined) {
         child.stdin.write(input);
       }

@@ -7,16 +7,51 @@
 // header comment for why this is a separate copy rather than importing the
 // service's.
 
+export type LaunchStatus = 'running' | 'exited' | 'missing' | 'invalid' | 'not-playback' | 'lost';
+
+/** What server/scripts/snapclient-launch.sh wrote on the instance's last start. */
+export interface LastStart {
+  status: LaunchStatus;
+  path: string;
+  port: string;
+  dev: number | null;
+  pcm: string | null;
+  at: string | null;
+}
+
 export interface SnapclientInstance {
   id: string;
   name: string;
   host: string;
   port: number;
+  /** Legacy `hw:CARD=<id>,DEV=<n>`; for physical-port instances the PCM at save time (informational). */
   soundcard: string;
   hostId: string | null;
   instanceNum: number;
   enabled: boolean;
   status: string;
+  /** Link name under /dev/snd/by-path, or null for a legacy instance. */
+  outputPath: string | null;
+  outputDev: number | null;
+  /** Short label for outputPath, e.g. "USB 1.2". */
+  outputPort: string | null;
+  lastStart: LastStart | null;
+  /** Card to pass to the ALSA mixer endpoints, or null when the DAC is missing. */
+  mixerCard: string | null;
+}
+
+/** As returned by GET /api/snapclient-instances/outputs. */
+export interface PhysicalOutput {
+  path: string;
+  port: string;
+  cardNumber: number;
+  cardId: string;
+  cardName: string;
+  device: number;
+  deviceName: string;
+  /** Current hw:<card>,<dev>; changes between boots. */
+  pcm: string;
+  inUseBy: { id: string; name: string } | null;
 }
 
 export interface AlsaControl {
@@ -48,8 +83,24 @@ export interface CreateSnapclientInstanceInput {
   name: string;
   host: string;
   port: number;
-  soundcard: string;
   hostId?: string;
+  /** Legacy name-based output; kept for API clients. The UI always sends outputPath/outputDev. */
+  soundcard?: string;
+  outputPath?: string;
+  outputDev?: number;
+  /** Must be true to save a new or changed physical port. */
+  confirmedTone?: boolean;
+}
+
+/** Request body for POST /api/snapclient-instances/outputs/tone. */
+export interface TestOutputToneInput {
+  outputPath: string;
+  outputDev: number;
+}
+
+/** Response of the tone endpoints. */
+export interface ToneResult {
+  pcm: string;
 }
 
 /** Request body for PUT /api/snapclient-instances/:id -- a partial update. */
@@ -65,4 +116,27 @@ export interface SetAlsaVolumeInput {
 export interface ControlSnapclientInstanceParams {
   id: string;
   action: SnapclientControlAction;
+}
+
+/** As returned by GET /api/snapclient-instances/diagnostics (read-only). */
+export type ZoneState = 'playing' | 'idle' | 'stopped' | 'missing' | 'unverifiable';
+
+export type ZoneWarning =
+  | { kind: 'shared-pcm'; pcm: string; others: { id: string; name: string }[] }
+  | { kind: 'foreign-holder'; pid: number; process: string | null; instanceName: string | null }
+  | { kind: 'duplicate-client'; hostId: string; instanceNum: number; server: string; others: { id: string; name: string }[] };
+
+export interface ZoneDiagnosis {
+  id: string;
+  name: string;
+  savedOutput: string;
+  outputPort: string | null;
+  outputDev: number | null;
+  pcm: string | null;
+  serviceState: string;
+  snapclientPid: number | null;
+  holder: { pid: number | null; process: string | null; instanceId: string | null; instanceName: string | null } | null;
+  stream: { format: string | null; rate: number | null; channels: number | null } | null;
+  state: ZoneState;
+  warnings: ZoneWarning[];
 }

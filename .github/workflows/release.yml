@@ -105,6 +105,12 @@ jobs:
           mkdir -p server/scripts
           cp ../server/scripts/install-shairport-sync.sh server/scripts/install-shairport-sync.sh
           chmod +x server/scripts/install-shairport-sync.sh
+          # Physical-port snapclient units run this as ExecStart
+          # (services/snapclientOutputs.ts's LAUNCHER_PATH resolves to
+          # server/scripts/ next to server/dist/). Without it those units
+          # would fail to start after an update.
+          cp ../server/scripts/snapclient-launch.sh server/scripts/snapclient-launch.sh
+          chmod +x server/scripts/snapclient-launch.sh
 
           zip -r ../snapcast-manager-release.zip ./*
 

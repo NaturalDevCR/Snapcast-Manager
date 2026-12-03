@@ -14,16 +14,23 @@ import type {
   AlsaControl,
   AudioDevice,
   CreateSnapclientInstanceInput,
+  PhysicalOutput,
   SnapclientControlAction,
   SnapclientInstance,
+  TestOutputToneInput,
+  ToneResult,
   UpdateSnapclientInstanceInput,
+  ZoneDiagnosis,
+  ZoneWarning,
 } from '@shared/snapclientInstances';
 
-export type { AlsaControl, AudioDevice, SnapclientInstance };
+export type { AlsaControl, AudioDevice, PhysicalOutput, SnapclientInstance, ZoneDiagnosis, ZoneWarning };
 
 export const useSnapclientInstancesStore = defineStore('snapclientInstances', () => {
   const instances = ref<SnapclientInstance[]>([]);
   const devices = ref<AudioDevice[]>([]);
+  const outputs = ref<PhysicalOutput[]>([]);
+  const diagnostics = ref<ZoneDiagnosis[]>([]);
   const loading = ref(false);
   const loadingMessage = ref('');
 
@@ -43,6 +50,33 @@ export const useSnapclientInstancesStore = defineStore('snapclientInstances', ()
     } catch (err) {
       console.error('Failed to fetch audio devices:', err);
     }
+  }
+
+  /** Throws with the server's message; the caller shows it. */
+  async function fetchDiagnostics() {
+    const data = await fetchApi<{ zones: ZoneDiagnosis[] }>('/snapclient-instances/diagnostics');
+    diagnostics.value = data.zones;
+  }
+
+  async function fetchOutputs() {
+    try {
+      const data = await fetchApi<{ outputs: PhysicalOutput[] }>('/snapclient-instances/outputs');
+      outputs.value = data.outputs;
+    } catch (err) {
+      console.error('Failed to fetch physical outputs:', err);
+    }
+  }
+
+  /** Throws with the server's message (busy device, missing port). */
+  async function testInstanceTone(id: string): Promise<ToneResult> {
+    return fetchApi<ToneResult>(`/snapclient-instances/${id}/tone`, { method: 'POST' });
+  }
+
+  async function testOutputTone(input: TestOutputToneInput): Promise<ToneResult> {
+    return fetchApi<ToneResult>('/snapclient-instances/outputs/tone', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
   }
 
   async function createInstance(payload: CreateSnapclientInstanceInput): Promise<SnapclientInstance> {
@@ -122,10 +156,16 @@ export const useSnapclientInstancesStore = defineStore('snapclientInstances', ()
   return {
     instances,
     devices,
+    outputs,
+    diagnostics,
     loading,
     loadingMessage,
     fetchInstances,
     fetchDevices,
+    fetchOutputs,
+    fetchDiagnostics,
+    testInstanceTone,
+    testOutputTone,
     createInstance,
     updateInstance,
     deleteInstance,
