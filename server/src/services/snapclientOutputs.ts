@@ -106,6 +106,21 @@ export async function cardNumberForPath(p: string, root = '/'): Promise<number |
   return null;
 }
 
+/** By-path port label of a card (`USB 1.2`, `PCI 00:0e.0`), or null. */
+export async function portLabelForCard(card: number, root = '/'): Promise<string | null> {
+  let names: string[];
+  try {
+    names = await fs.readdir(byPathDir(root));
+  } catch {
+    return null;
+  }
+  for (const name of names.sort()) {
+    if (!isValidOutputPath(name)) continue;
+    if ((await linkCard(path.join(byPathDir(root), name))) === card) return portLabel(canonicalOutputPath(name));
+  }
+  return null;
+}
+
 async function readCards(root: string): Promise<Map<number, { id: string; name: string }>> {
   try {
     return parseCards(await fs.readFile(path.join(asoundDir(root), 'cards'), 'utf8'));

@@ -48,6 +48,13 @@ const primaryLinks = computed<NavLink[]>(() =>
           active: route.path === '/client',
         },
         {
+          key: 'client-mixer',
+          label: t('layout.mixer'),
+          icon: 'tune',
+          to: '/client/mixer',
+          active: route.path === '/client/mixer',
+        },
+        {
           key: 'client-logs',
           label: t('layout.logs'),
           icon: 'terminal',

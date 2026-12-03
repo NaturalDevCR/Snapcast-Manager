@@ -3,7 +3,7 @@ import { onMounted, ref, computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useSystemStore } from '../stores/system';
 import { useUIStore } from '../stores/ui';
-import { useSnapclientInstancesStore, type SnapclientInstance, type AlsaControl } from '../stores/snapclientInstances';
+import { useSnapclientInstancesStore, type SnapclientInstance } from '../stores/snapclientInstances';
 import Layout from '../components/Layout.vue';
 import ServiceCard from '../components/dashboard/ServiceCard.vue';
 import SectionHeader from '../components/ui/SectionHeader.vue';
@@ -225,39 +225,6 @@ async function performUninstall() {
   }
 }
 
-// ── ALSA mixer state ─────────────────────────────────────────────────────
-// Map of instanceId → { expanded, controls, saving }
-const alsaState = ref<Record<string, { expanded: boolean; controls: AlsaControl[]; saving: boolean; saved: boolean }>>({});
-
-async function toggleAlsa(inst: SnapclientInstance) {
-  if (!alsaState.value[inst.id]) {
-    alsaState.value[inst.id] = { expanded: false, controls: [], saving: false, saved: false };
-  }
-  const state = alsaState.value[inst.id]!;
-  state.expanded = !state.expanded;
-  if (state.expanded && state.controls.length === 0 && inst.mixerCard) {
-    state.controls = await instanceStore.fetchAlsaControls(inst.mixerCard).catch(() => []);
-  }
-}
-
-async function handleAlsaChange(inst: SnapclientInstance, control: AlsaControl) {
-  const state = alsaState.value[inst.id];
-  if (!state) return;
-  const cardId = inst.mixerCard;
-  if (!cardId) return;
-  state.saving = true;
-  state.saved = false;
-  try {
-    await instanceStore.setAlsaVolume(cardId, control.name, control.percent);
-    state.saved = true;
-    setTimeout(() => { if (state) state.saved = false; }, 2000);
-  } catch (err: any) {
-    uiStore.showToast(t('clientDashboard.alsaError') + err.message, 'error');
-  } finally {
-    state.saving = false;
-  }
-}
-
 onMounted(async () => {
   await systemStore.refreshAll();
   if (systemStore.installedPackages.snapclient) {
@@ -384,53 +351,19 @@ onMounted(async () => {
                 <!-- Soundcard -->
                 <InstanceOutputSummary :instance="inst" @tone="handleInstanceTone(inst)" />
 
-                <!-- ALSA Mixer toggle + panel -->
-                <div v-if="inst.mixerCard" class="rounded-xl border border-line overflow-hidden">
-                  <button
-                    @click="toggleAlsa(inst)"
-                    class="w-full flex items-center justify-between px-3 py-2 bg-inset hover:bg-line transition-colors"
-                  >
-                    <div class="flex items-center gap-2">
-                      <span class="material-symbols-outlined text-[0.95rem] text-brand-primary">tune</span>
-                      <span class="text-[10px] font-semibold text-text-muted uppercase tracking-wider">{{ t('clientDashboard.alsaVolume') }}</span>
-                    </div>
-                    <div class="flex items-center gap-2">
-                      <span v-if="alsaState[inst.id]?.saved" class="text-[10px] font-semibold text-success uppercase tracking-wider">{{ t('clientDashboard.saved') }}</span>
-                      <span v-if="alsaState[inst.id]?.saving" class="material-symbols-outlined text-[0.85rem] text-brand-primary animate-spin">sync</span>
-                      <span class="material-symbols-outlined text-[0.85rem] text-text-muted transition-transform" :class="alsaState[inst.id]?.expanded ? 'rotate-180' : ''">expand_more</span>
-                    </div>
-                  </button>
-
-                  <Transition
-                    enter-active-class="transition-all duration-200 ease-out"
-                    enter-from-class="opacity-0 max-h-0"
-                    enter-to-class="opacity-100 max-h-96"
-                    leave-active-class="transition-all duration-150 ease-in"
-                    leave-from-class="opacity-100 max-h-96"
-                    leave-to-class="opacity-0 max-h-0"
-                  >
-                    <div v-if="alsaState[inst.id]?.expanded" class="px-3 py-3 space-y-3 border-t border-line overflow-hidden">
-                      <div v-if="alsaState[inst.id]?.controls.length === 0" class="text-[11px] text-text-muted italic text-center py-2">
-                        {{ t('clientDashboard.noPlaybackControls') }}
-                      </div>
-                      <div v-for="ctrl in alsaState[inst.id]?.controls" :key="ctrl.name" class="space-y-1.5">
-                        <div class="flex items-center justify-between">
-                          <span class="text-[10px] font-semibold text-text-muted uppercase tracking-wider">{{ ctrl.name }}</span>
-                          <span class="text-[11px] font-mono font-bold text-text-main">{{ ctrl.percent }}%</span>
-                        </div>
-                        <input
-                          type="range"
-                          min="0" max="100"
-                          :value="ctrl.percent"
-                          @input="ctrl.percent = parseInt(($event.target as HTMLInputElement).value)"
-                          @change="handleAlsaChange(inst, ctrl)"
-                          class="w-full h-1.5 rounded-full appearance-none cursor-pointer bg-line"
-                          style="accent-color: var(--brand-primary, #0ea5e9)"
-                        />
-                      </div>
-                    </div>
-                  </Transition>
-                </div>
+                <!-- Volume, mute and options of this zone's card live on the mixer page. -->
+                <router-link
+                  v-if="inst.mixerCard"
+                  :to="{ path: '/client/mixer', query: { card: inst.mixerCard } }"
+                  class="flex items-center justify-between px-3 py-2 rounded-xl border border-line bg-inset hover:bg-line transition-colors"
+                  data-test="open-mixer"
+                >
+                  <span class="flex items-center gap-2">
+                    <span class="material-symbols-outlined text-[0.95rem] text-brand-primary" aria-hidden="true">tune</span>
+                    <span class="text-[10px] font-semibold text-text-muted uppercase tracking-wider">{{ t('clientDashboard.openMixer') }}</span>
+                  </span>
+                  <span class="material-symbols-outlined text-[0.85rem] text-text-muted" aria-hidden="true">arrow_forward</span>
+                </router-link>
 
                 <!-- Controls -->
                 <div class="pt-3 border-t border-line space-y-2">

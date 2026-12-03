@@ -57,6 +57,14 @@ The tone uses `aplay` from `alsa-utils`. If it says "aplay not found",
 install `alsa-utils` (`install.sh` and installing or updating snapclient
 from the panel both do this).
 
+## The tone or the music is silent
+
+If the tone and the music only make a faint click, an ALSA control of the
+card is muted or at 0 %. Open **ALSA mixer** in the client menu (or **Open
+mixer** on the instance) and check the card's switches and volumes, for
+example `Master` and `Headphone` on an HDA card. Changes apply at once and
+are saved with `alsactl store` for the next boot.
+
 ## A USB DAC is connected but not listed
 
 The list only shows DACs that have an ALSA card. Compare `lsusb` with

@@ -7,11 +7,10 @@ import { fetchApi } from '../utils/api';
 // server/src/schemas/snapclientInstances.ts and
 // server/src/routes/snapclientInstances.ts. Re-exported under this
 // module's original local names so existing
-// `import { type SnapclientInstance, type AlsaControl } from
+// `import { type SnapclientInstance } from
 // '../stores/snapclientInstances'` call sites (e.g.
 // src/views/ClientDashboard.vue) keep working unchanged.
 import type {
-  AlsaControl,
   AudioDevice,
   CreateSnapclientInstanceInput,
   PhysicalOutput,
@@ -25,7 +24,7 @@ import type {
   ZoneWarning,
 } from '@shared/snapclientInstances';
 
-export type { AlsaControl, AudioDevice, PhysicalOutput, SilentUsbAudio, SnapclientInstance, ZoneDiagnosis, ZoneWarning };
+export type { AudioDevice, PhysicalOutput, SilentUsbAudio, SnapclientInstance, ZoneDiagnosis, ZoneWarning };
 
 export const useSnapclientInstancesStore = defineStore('snapclientInstances', () => {
   const instances = ref<SnapclientInstance[]>([]);
@@ -145,18 +144,6 @@ export const useSnapclientInstancesStore = defineStore('snapclientInstances', ()
     return data.logs;
   }
 
-  async function fetchAlsaControls(cardId: string): Promise<AlsaControl[]> {
-    const data = await fetchApi<{ controls: AlsaControl[] }>(`/snapclient-instances/alsa/${encodeURIComponent(cardId)}`);
-    return data.controls;
-  }
-
-  async function setAlsaVolume(cardId: string, control: string, percent: number): Promise<void> {
-    await fetchApi(`/snapclient-instances/alsa/${encodeURIComponent(cardId)}`, {
-      method: 'POST',
-      body: JSON.stringify({ control, percent }),
-    });
-  }
-
   return {
     instances,
     devices,
@@ -176,7 +163,5 @@ export const useSnapclientInstancesStore = defineStore('snapclientInstances', ()
     deleteInstance,
     controlInstance,
     fetchInstanceLogs,
-    fetchAlsaControls,
-    setAlsaVolume,
   };
 });

@@ -17,7 +17,6 @@ import { z } from 'zod';
 import type {
   ControlSnapclientInstanceParams,
   CreateSnapclientInstanceInput,
-  SetAlsaVolumeInput,
   TestOutputToneInput,
 } from '@shared/snapclientInstances';
 
@@ -60,12 +59,6 @@ export const createSnapclientInstanceBodySchema = z
 export const testOutputToneBodySchema: z.ZodSchema<TestOutputToneInput> = z.object({
   outputPath: z.string().min(1),
   outputDev: z.number().int().min(0),
-});
-
-// ---- POST /api/snapclient-instances/alsa/:cardId ----
-export const setAlsaVolumeBodySchema: z.ZodSchema<SetAlsaVolumeInput> = z.object({
-  control: z.string(),
-  percent: z.number(),
 });
 
 // ---- POST /api/snapclient-instances/:id/:action ----

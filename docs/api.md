@@ -38,8 +38,8 @@ Only two dedicated Zod schema files exist today:
   - `POST /api/pipe-sources/adopt` — `adoptPipeSourceBodySchema`
   - `POST /api/snapclient-instances` — `createSnapclientInstanceBodySchema`
   - `POST /api/snapclient-instances/outputs/tone` — `testOutputToneBodySchema`
-  - `POST /api/snapclient-instances/alsa/:cardId` — `setAlsaVolumeBodySchema`
   - `POST /api/snapclient-instances/:id/:action` — `controlSnapclientInstanceParamsSchema` (a *params* schema)
+  - `PUT /api/alsa-mixer/cards/:cardId/controls` — `mixerChangeBodySchema`
 - Every other route documents its request/response shape by reading the
   route handler's own body directly — what it destructures from
   `req.body`/`req.params`/`req.query` and what it sends via `res.json(...)`.
@@ -913,7 +913,7 @@ The `SnapclientInstance` shape is:
 [snapclient-outputs.md](snapclient-outputs.md)); `outputPort` is a short
 label for `outputPath` (e.g. `USB 1.2`). `lastStart` is the launcher's last
 state for the instance (`{ status, path, port, dev, pcm, at }`) or `null`.
-`mixerCard` is the card to pass to the ALSA mixer endpoints: the card ID
+`mixerCard` is the card to open on the ALSA mixer page (`/client/mixer?card=`): the card ID
 for legacy rows, the port's current card number for physical rows, or `null`
 when the DAC is missing.
 
@@ -1080,34 +1080,6 @@ Hand-read. Response:
 
 Errors: `404` "Instance not found".
 
-### `GET /api/snapclient-instances/alsa/:cardId` — AUTH
-
-Lists ALSA playback volume controls for a card (by its short id, e.g.
-`Headphones`) with their current percentages.
-
-Hand-read. Response:
-
-```json
-{ "controls": [ { "name": "Master", "percent": 80 } ] }
-```
-
-### `POST /api/snapclient-instances/alsa/:cardId` — AUTH — **Zod** (`setAlsaVolumeBodySchema`)
-
-Sets an ALSA control's volume (clamped 0–100, persisted via `alsactl
-store`).
-
-Request body:
-
-```json
-{ "control": "Master", "percent": 50 }
-```
-
-Response:
-
-```json
-{ "ok": true }
-```
-
 ### `POST /api/snapclient-instances/:id/:action` — AUTH — **Zod** (`controlSnapclientInstanceParamsSchema`)
 
 Controls an instance's systemd unit. `action` is a **URL param**, strictly
@@ -1151,6 +1123,75 @@ Hand-read. Response:
 Errors: `404` "Instance not found".
 
 ---
+
+## ALSA mixer — `server/src/routes/alsaMixer.ts` (mount `/api/alsa-mixer`, ALL AUTH)
+
+Every playback control of every sound card, read with `amixer -D
+hw:CARD=<id> scontents` and written with `amixer ... sset`. Capture
+controls are not listed. `alsactl store` runs 1 s after the last change, so
+settings survive a reboot; a failed store is logged and does not fail the
+write. Types live in `shared/alsaMixer.ts`.
+
+`cardId` must match `/^[A-Za-z0-9_-]+$/` (else `400`) and be listed in
+`/proc/asound/cards` (else `404`). If `amixer` is missing the routes return
+`500` with `amixer not found`.
+
+### `GET /api/alsa-mixer/cards` — AUTH
+
+Hand-read. Response:
+
+```json
+{ "cards": [ { "number": 1, "id": "A", "name": "USB-C to 3.5mm Headphone Jack Adapter", "port": "USB 1.2" } ] }
+```
+
+`port` is the card's `/dev/snd/by-path` label, or `null`.
+
+### `GET /api/alsa-mixer/cards/:cardId/controls` — AUTH
+
+Hand-read. Response:
+
+```json
+{
+  "controls": [
+    {
+      "name": "Master",
+      "index": 0,
+      "volume": { "min": 0, "max": 87, "channels": [ { "name": "Mono", "value": 70, "percent": 80, "db": -12.75 } ] },
+      "switch": { "channels": [ { "name": "Mono", "on": true } ] },
+      "enumeration": null
+    }
+  ]
+}
+```
+
+`volume`, `switch` and `enumeration` (`{ "items": [...], "current": "..." }`)
+are `null` when the control lacks that playback capability. `db` is `null`
+when the card reports no dB scale.
+
+### `PUT /api/alsa-mixer/cards/:cardId/controls` — AUTH — **Zod** (`mixerChangeBodySchema`)
+
+Applies exactly one change to one control, identified by `name` and
+`index`:
+
+```json
+{ "name": "Headphone", "index": 0, "percent": 80 }
+{ "name": "Headphone", "index": 0, "percents": [80, 60] }
+{ "name": "Master", "index": 0, "on": true }
+{ "name": "Auto-Mute Mode", "index": 0, "item": "Disabled" }
+```
+
+`percent` sets every channel; `percents` has one entry per channel, in
+order. Percent values are integers 0–100. `on` mutes or unmutes every
+channel. `item` must be one of the control's items.
+
+Response: the control re-read after the write.
+
+```json
+{ "control": { "name": "Master", "index": 0, "volume": { "...": "..." }, "switch": { "...": "..." }, "enumeration": null } }
+```
+
+Errors: `400` when the control lacks the needed capability, the item is
+unknown or the channel count is wrong; `404` for an unknown control.
 
 ## Snapshots — `server/src/routes/snapshot.ts` (mount `/api/snapshots`, ALL AUTH)
 

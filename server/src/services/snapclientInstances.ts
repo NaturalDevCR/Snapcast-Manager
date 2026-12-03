@@ -138,11 +138,6 @@ function isPhysical(instance: StoredInstance): instance is StoredInstance & { ou
   return instance.outputPath != null && instance.outputDev != null;
 }
 
-export interface AlsaControl {
-  name: string;
-  percent: number;
-}
-
 export interface AudioDevice {
   cardNumber: number;
   cardId: string;
@@ -745,81 +740,6 @@ export class SnapclientInstanceService {
       devices.push({ cardNumber, cardId, cardName, device, deviceName, hwId, label: `${cardName} — ${deviceName} (${hwId})` });
     }
     return devices;
-  }
-
-  // ── ALSA mixer ───────────────────────────────────────────────────────────
-
-  /** Extract the ALSA card short-ID from a hwId string like "hw:CARD=PCH,DEV=0". */
-  private cardIdFromHwId(hwId: string): string {
-    return hwId.replace(/^hw:CARD=/, '').split(',')[0];
-  }
-
-  /**
-   * Validate a card ID / control name to prevent command injection. Kept
-   * unchanged by Task 8 (not being replaced) -- it's reasonable input
-   * validation on its own, and now also acts purely as an input-shape gate
-   * since these values are passed to `platform/exec.ts`'s `run()` as argv
-   * elements (no shell in the middle to reinterpret them either way).
-   */
-  private isValidAlsaId(value: string): boolean {
-    return /^[\w\-. ]+$/.test(value);
-  }
-
-  /**
-   * List all playback volume controls for a given ALSA card short-ID,
-   * with their current percentage values.
-   */
-  async listAlsaControls(cardId: string): Promise<AlsaControl[]> {
-    if (!this.isValidAlsaId(cardId)) return [];
-    try {
-      const { stdout: raw } = await run('amixer', ['-D', `hw:CARD=${cardId}`, 'scontrols']).catch(() => ({ stdout: '', stderr: '' }));
-      const nameRegex = /Simple mixer control '([^']+)'/g;
-      const controls: AlsaControl[] = [];
-      let m: RegExpExecArray | null;
-      while ((m = nameRegex.exec(raw)) !== null) {
-        const name = m[1];
-        const percent = await this.getAlsaPercent(cardId, name);
-        if (percent !== null) controls.push({ name, percent });
-      }
-      return controls;
-    } catch {
-      return [];
-    }
-  }
-
-  private async getAlsaPercent(cardId: string, controlName: string): Promise<number | null> {
-    if (!this.isValidAlsaId(controlName)) return null;
-    try {
-      const { stdout: out } = await run('amixer', ['-D', `hw:CARD=${cardId}`, 'sget', controlName]);
-      // Only include controls that have playback volume (pvolume capability or Playback N [X%])
-      if (!out.match(/Playback \d+ \[\d+%\]/) && !out.includes('pvolume')) return null;
-      const match = out.match(/\[(\d+)%\]/);
-      return match ? parseInt(match[1]) : null;
-    } catch {
-      return null;
-    }
-  }
-
-  /**
-   * Set the volume for a specific ALSA control and persist with alsactl store.
-   */
-  async setAlsaVolume(cardId: string, controlName: string, percent: number): Promise<void> {
-    if (!this.isValidAlsaId(cardId) || !this.isValidAlsaId(controlName)) {
-      throw new Error('Invalid cardId or controlName');
-    }
-    const pct = Math.min(100, Math.max(0, Math.round(percent)));
-    await run('amixer', ['-D', `hw:CARD=${cardId}`, 'sset', controlName, `${pct}%`]);
-    // Persist so settings survive reboots
-    const sudo = needsSudo();
-    try {
-      if (sudo) {
-        await run('sudo', ['alsactl', 'store']);
-      } else {
-        await run('alsactl', ['store']);
-      }
-    } catch {
-      // best-effort, matches pre-migration .catch(() => {}) behavior
-    }
   }
 
   // Called after snapclient package install to disable the default service

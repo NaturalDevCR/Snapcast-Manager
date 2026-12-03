@@ -23,9 +23,6 @@
   "server": "Server",
   "instanceNumber": "Instance #",
   "audioOutput": "Audio Output",
-  "alsaVolume": "ALSA Volume",
-  "saved": "Saved",
-  "noPlaybackControls": "No playback controls found for this device.",
   "restart": "Restart",
   "stop": "Stop",
   "start": "Start",
@@ -67,7 +64,6 @@
   "snapclientUpdated": "snapclient updated successfully!",
   "failedToast": "Failed: ",
   "snapclientUninstalled": "snapclient uninstalled successfully!",
-  "alsaError": "ALSA error: ",
   "snapclientDescription": "Plays a Snapcast stream through this device's sound card. Run one instance per audio output.",
   "outputInstancesDescription": "Each instance sends one snapserver stream to one sound card.",
   "outputPort": "Physical port",
@@ -112,5 +108,6 @@
   "diagHeldByProcess": "Held by another process: {process} (PID {pid})",
   "diagDuplicateClient": "Same host ID {hostId} and instance {instance} on {server} as: {others}",
   "diagNoZones": "No zones yet.",
-  "diagLoadFailed": "Could not read the diagnostics: {error}"
+  "diagLoadFailed": "Could not read the diagnostics: {error}",
+  "openMixer": "Open mixer"
 }

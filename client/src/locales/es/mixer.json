@@ -1,0 +1,19 @@
+{
+  "title": "Mezclador ALSA",
+  "description": "Volumen, silencio y opciones de cada tarjeta de sonido, como alsamixer. Los cambios se aplican al momento y se conservan al reiniciar.",
+  "refresh": "Actualizar",
+  "cards": "Tarjetas de sonido",
+  "noCards": "No se encontraron tarjetas de sonido",
+  "noCardsDescription": "ALSA no lista ninguna tarjeta en este equipo. Revisa que los DACs estén conectados y que snd-usb-audio esté cargado.",
+  "noControls": "Esta tarjeta no tiene controles de reproducción.",
+  "needsAlsaUtils": "El mezclador necesita amixer, de alsa-utils (apt install alsa-utils).",
+  "muted": "Silenciado",
+  "channelsDiffer": "L/R distintos",
+  "adjustChannels": "Ajustar L/R",
+  "joinChannels": "Mover canales juntos",
+  "soundOn": "Sonido de {name}",
+  "volumeOf": "Volumen de {name}",
+  "volumeOfChannel": "Volumen de {name}, {channel}",
+  "writeFailed": "No se pudo cambiar el mezclador: {error}",
+  "savedNote": "Se guarda solo con alsactl store, así que se conserva al reiniciar."
+}

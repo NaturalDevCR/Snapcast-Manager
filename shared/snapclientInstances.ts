@@ -3,7 +3,7 @@
 // server/src/schemas/snapclientInstances.ts) and
 // client/src/stores/snapclientInstances.ts. Mirrors
 // server/src/services/snapclientInstances.ts's own `SnapclientInstance` /
-// `AlsaControl` / `AudioDevice` interfaces -- see shared/pipeSources.ts's
+// `AudioDevice` interfaces -- see shared/pipeSources.ts's
 // header comment for why this is a separate copy rather than importing the
 // service's.
 
@@ -66,11 +66,6 @@ export interface SilentUsbAudio {
   reason: 'no-plug' | 'no-driver';
 }
 
-export interface AlsaControl {
-  name: string;
-  percent: number;
-}
-
 /** As returned by GET /api/snapclient-instances/devices (includes the route's added `inUse`). */
 export interface AudioDevice {
   cardNumber: number;
@@ -117,12 +112,6 @@ export interface ToneResult {
 
 /** Request body for PUT /api/snapclient-instances/:id -- a partial update. */
 export type UpdateSnapclientInstanceInput = Partial<CreateSnapclientInstanceInput>;
-
-/** Request body for POST /api/snapclient-instances/alsa/:cardId. */
-export interface SetAlsaVolumeInput {
-  control: string;
-  percent: number;
-}
 
 /** Request params for POST /api/snapclient-instances/:id/:action. */
 export interface ControlSnapclientInstanceParams {

@@ -70,6 +70,22 @@ describe('ClientDashboard.vue', () => {
     expect(wrapper.text()).toContain('Failed: boom');
   });
 
+  // The per-instance volume sliders moved to the mixer page; the card links there.
+  it('links an instance with a mixer card to that card on the mixer page', async () => {
+    const wrapper = await mountSmokeTest(ClientDashboard, '/client');
+    useSystemStore().installedPackages.snapclient = true;
+    useSnapclientInstancesStore().instances = [
+      { id: 'inst-1', name: 'Spa', host: '127.0.0.1', port: 1704, soundcard: 'hw:1,0', instanceNum: 0, status: 'active', mixerCard: 'A' } as any,
+      { id: 'inst-2', name: 'Patio', host: '127.0.0.1', port: 1704, soundcard: 'default', instanceNum: 1, status: 'active' } as any,
+    ];
+    await nextTick();
+
+    const links = wrapper.findAll('[data-test="open-mixer"]');
+    expect(links).toHaveLength(1);
+    expect(links[0]!.attributes('href')).toBe('/client/mixer?card=A');
+    expect(links[0]!.text()).toContain('Open mixer');
+  });
+
   // Task 31: instance deletion used to call window.confirm() directly. It
   // now opens ConfirmDestructive (type-the-name-to-confirm) instead -- this
   // is the representative real-view integration test for that primitive,

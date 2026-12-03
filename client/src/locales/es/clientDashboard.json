@@ -23,9 +23,6 @@
   "server": "Servidor",
   "instanceNumber": "Instancia #",
   "audioOutput": "Salida de Audio",
-  "alsaVolume": "Volumen ALSA",
-  "saved": "Guardado",
-  "noPlaybackControls": "No se encontraron controles de reproducción para este dispositivo.",
   "restart": "Reiniciar",
   "stop": "Detener",
   "start": "Iniciar",
@@ -67,7 +64,6 @@
   "snapclientUpdated": "¡snapclient actualizado correctamente!",
   "failedToast": "Error: ",
   "snapclientUninstalled": "¡snapclient desinstalado correctamente!",
-  "alsaError": "Error de ALSA: ",
   "snapclientDescription": "Reproduce un stream de Snapcast por la tarjeta de sonido de este equipo. Usa una instancia por salida de audio.",
   "outputInstancesDescription": "Cada instancia envía un stream de snapserver a una tarjeta de sonido.",
   "outputPort": "Puerto físico",
@@ -112,5 +108,6 @@
   "diagHeldByProcess": "Lo tiene abierto otro proceso: {process} (PID {pid})",
   "diagDuplicateClient": "Mismo host ID {hostId} e instancia {instance} en {server} que: {others}",
   "diagNoZones": "Todavía no hay zonas.",
-  "diagLoadFailed": "No se pudo leer el diagnóstico: {error}"
+  "diagLoadFailed": "No se pudo leer el diagnóstico: {error}",
+  "openMixer": "Abrir mezclador"
 }
