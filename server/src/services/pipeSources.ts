@@ -257,7 +257,9 @@ function buildSourceUri(pipe: PipeSource): string {
  * slugged pipe name and never contains user-supplied text.
  *
  * The FIFO stays group `audio`, mode 660, so `snapaudio` writes it and
- * snapserver reads it.
+ * snapserver reads it. The chmod covers a FIFO snapserver created first
+ * (`mode=create` makes it 0644), which a root ffmpeg could write but
+ * `snapaudio` cannot.
  */
 export function buildRadioServiceContent(pipe: PipeSource): string {
   // The URL is embedded in a shell ExecStart line run as root by systemd.
@@ -286,7 +288,7 @@ User=${UNPRIVILEGED_USER}
 Group=${UNPRIVILEGED_GROUP}
 Restart=always
 RestartSec=5
-ExecStartPre=+/bin/bash -c 'mkdir -p -m 0770 ${RUNTIME_DIR} && chgrp audio ${RUNTIME_DIR} 2>/dev/null || true; test -p ${fifo} || mkfifo -m 660 ${fifo}; chgrp audio ${fifo} 2>/dev/null || true'
+ExecStartPre=+/bin/bash -c 'mkdir -p -m 0770 ${RUNTIME_DIR} && chgrp audio ${RUNTIME_DIR} 2>/dev/null || true; test -p ${fifo} || mkfifo -m 660 ${fifo}; chgrp audio ${fifo} 2>/dev/null || true; chmod 660 ${fifo} 2>/dev/null || true'
 ExecStart=/bin/bash -o pipefail -c '/usr/bin/ffmpeg -hide_banner ${flags} -i "${pipe.url}" -f s16le -ar 48000 -ac 2 - | cat > ${fifo}'
 StandardOutput=null
 StandardError=journal

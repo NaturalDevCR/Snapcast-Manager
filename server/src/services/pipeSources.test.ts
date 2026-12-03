@@ -819,6 +819,9 @@ test(
       assert.ok(!content.includes('mkfifo -m 666'), 'must not use the old world-writable mode 666');
       assert.ok(!content.includes('-m 777'), 'must not use mode 777 anywhere');
       assert.ok(content.includes(`chgrp audio ${fifo}`), `expected chgrp audio ${fifo} in:\n${content}`);
+      // snapserver's pipe mode=create makes the FIFO 0666 minus its umask
+      // (0644) when it starts first. Group audio must still be able to write.
+      assert.ok(content.includes(`chmod 660 ${fifo}`), `expected chmod 660 ${fifo} in:\n${content}`);
     } finally {
       restorePlatform();
     }
