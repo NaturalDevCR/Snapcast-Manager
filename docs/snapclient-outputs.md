@@ -58,8 +58,9 @@ the tone fails with "Device or resource busy"; stop the instance first.
 Seven identical USB DACs and the built-in jack, Snapcast Manager and
 snapclient on the host.
 
-The dashboard does not refresh by itself: reload the page, or press
-**Refresh** in Output diagnostics, to see new state. While the launcher
+The dashboard does not refresh by itself: reload the page to see new
+state. **Refresh** in Output diagnostics reloads only that section, not
+the instance cards. While the launcher
 waits (up to 30 s) for a missing DAC the unit is `active`, so the badge
 reads **Running**. Judge by the "Last start" line or the Output
 diagnostics, not by the badge.
@@ -71,8 +72,8 @@ For each zone, one at a time:
 1. Stop all instances.
 2. Edit the zone, choose its port, **Test tone**, confirm you heard it in
    the right room, save. Saving restarts the instance even if it was
-   stopped, so stop the others again, or start only this one after saving.
-3. Start only this instance and play real audio to its Snapserver group.
+   stopped, so this zone is now running; the others stay stopped.
+3. Play real audio to this zone's Snapserver group.
 4. Check the card shows `Last start: hw:N,D` and you hear it only in that
    room.
 5. Note the port label (`USB 1.2`, …) next to the zone name. Label the

@@ -850,6 +850,9 @@ test('listInstances() hides a last start recorded for a previous port', async ()
     // The twin -usbv2- name of the current port is still the same port.
     writeFileSync(path.join(stateDir, inst.id, 'state'), `status=running\npath=${PORT_B.replace('-usb-', '-usbv2-')}\ndev=0\npcm=hw:2,0\nat=2026-12-02T14:32:00Z\n`);
     assert.equal((await service.listInstances()).find(x => x.id === inst.id)!.lastStart?.pcm, 'hw:2,0');
+    // Same port, another PCM: also a previous output.
+    writeFileSync(path.join(stateDir, inst.id, 'state'), `status=running\npath=${PORT_B}\ndev=1\npcm=hw:2,1\nat=2026-12-02T14:32:00Z\n`);
+    assert.equal((await service.listInstances()).find(x => x.id === inst.id)!.lastStart, null);
     await service.deleteInstance(inst.id);
   } finally {
     restore();

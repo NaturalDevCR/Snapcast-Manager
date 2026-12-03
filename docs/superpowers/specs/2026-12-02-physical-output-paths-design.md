@@ -91,7 +91,15 @@ RuntimeDirectoryPreserve=yes
 ExecStart=/opt/snapcast-manager/server/scripts/snapclient-launch.sh
 Restart=on-failure
 RestartSec=5
+SuccessExitStatus=143
+RestartPreventExitStatus=2 3
 ```
+
+`SuccessExitStatus=143` makes a manual stop (the launcher exits 143 on
+SIGTERM) end as inactive, not failed. `RestartPreventExitStatus=2 3` stops
+retrying a configuration that cannot heal (invalid input, link not a
+control device). The launcher maps snapclient's own exit codes 2, 3 and
+143 to 1 so they still restart.
 
 The launcher path comes from the running server's own location (as
 `installShairportSync()` already does), not a hard-coded `/opt`.
@@ -177,7 +185,7 @@ working) or switch to `outputPath` + `outputDev`. A new or changed
 another instance, and requires `confirmedTone: true` in the body (the user
 ticked "I heard the tone"); otherwise the request is rejected with 400.
 Update keeps `host_id` and `instance_num`, rewrites unit + env,
-`daemon-reload`, restarts if enabled.
+`daemon-reload`, and restarts the unit (even if it was stopped).
 
 **Tone (`POST /snapclient-instances/:id/tone`, `POST
 /snapclient-instances/outputs/tone` with `{ outputPath, outputDev }`):**

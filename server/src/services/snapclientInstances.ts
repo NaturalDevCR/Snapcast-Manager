@@ -308,10 +308,12 @@ export class SnapclientInstanceService {
     if (isPhysical(instance)) {
       const n = await cardNumberForPath(instance.outputPath, this.alsaRoot);
       mixerCard = n === null ? null : String(n);
-      // A state file written for the port the instance used before a switch
-      // would show the old port's PCM.
+      // A state file written for the port or PCM the instance used before a
+      // switch would show the old output.
       const last = await readLaunchState(instance.id, this.stateDir);
-      if (last && canonicalOutputPath(last.path) === canonicalOutputPath(instance.outputPath)) lastStart = last;
+      if (last && canonicalOutputPath(last.path) === canonicalOutputPath(instance.outputPath) && last.dev === instance.outputDev) {
+        lastStart = last;
+      }
     } else {
       mixerCard = HW_NAME.exec(instance.soundcard)?.[1] ?? null;
     }
