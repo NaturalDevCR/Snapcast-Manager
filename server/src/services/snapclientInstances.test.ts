@@ -39,8 +39,8 @@ process.env.NODE_ENV = 'test';
 
 import { snapclientInstanceService, SnapclientInstanceService, OutputSelectionError, ToneError, buildEnvContent, buildServiceContent } from '../services/snapclientInstances';
 import { FakeAlsa } from '../test-support/fakeAlsa';
-import { LAUNCHER_PATH } from '../services/snapclientOutputs';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'fs';
+import { ALSA_CONF, LAUNCHER_PATH } from '../services/snapclientOutputs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'fs';
 import * as execModule from '../platform/exec';
 import * as systemdModule from '../platform/systemd';
 import * as filesModule from '../platform/files';
@@ -516,6 +516,8 @@ const legacyInstance = {
   enabled: true,
   outputPath: null,
   outputDev: null,
+  notes: '',
+  outputMode: 'stereo',
 };
 
 test('legacy instance: env file is exactly what it was before physical ports', () => {
@@ -576,7 +578,8 @@ test('instance with undefined output fields is not physical (legacy unit)', () =
 });
 
 function makeService(alsa: FakeAlsa, stateDir = mkdtempSync(path.join(os.tmpdir(), 'state-'))) {
-  return { service: new SnapclientInstanceService(alsa.root, stateDir), stateDir };
+  const alsaConfPath = path.join(mkdtempSync(path.join(os.tmpdir(), 'alsa-conf-')), 'conf.d', '60-snapcast-manager.conf');
+  return { service: new SnapclientInstanceService(alsa.root, stateDir, alsaConfPath), stateDir, alsaConfPath };
 }
 
 test('createInstance() with a physical port stores the canonical path, DEV and current PCM', async () => {
@@ -1128,6 +1131,185 @@ test('migrateUnitsToUnprivileged() regenerates a physical-port unit and keeps th
     }
   } finally {
     if (id) await service.deleteInstance(id);
+    restore();
+    alsa.cleanup();
+  }
+});
+
+// ============================================================================
+// Notes and output modes (mono / balanced).
+// ============================================================================
+
+test('env files: mono/balanced add the mode for the launcher, or wrap a legacy name; stereo adds nothing', () => {
+  const physical = { ...legacyInstance, outputPath: PORT_A, outputDev: 0 };
+  assert.doesNotMatch(buildEnvContent(physical), /OUTPUT_MODE/);
+  assert.match(buildEnvContent({ ...physical, outputMode: 'mono' }), /^SNAPCLIENT_OUTPUT_MODE="mono"$/m);
+  assert.match(buildEnvContent({ ...physical, outputMode: 'balanced' }), /^SNAPCLIENT_OUTPUT_MODE="balanced"$/m);
+  assert.match(
+    buildEnvContent({ ...legacyInstance, outputMode: 'balanced' }),
+    / -s snapmgr_balanced:CARD=A,DEV=0 /,
+  );
+  assert.match(buildEnvContent({ ...legacyInstance, soundcard: 'hw:2,0', outputMode: 'mono' }), / -s snapmgr_mono:CARD=2,DEV=0 /);
+});
+
+test('ALSA config: mono sums L+R on both channels, balanced inverts the right one', () => {
+  assert.match(ALSA_CONF, /pcm\.snapmgr_mono \{[\s\S]*ttable\.0\.1 0\.5\n\t\tttable\.1\.1 0\.5\n/);
+  assert.match(ALSA_CONF, /pcm\.snapmgr_balanced \{[\s\S]*ttable\.0\.1 -0\.5\n\t\tttable\.1\.1 -0\.5\n/);
+  assert.match(ALSA_CONF, /card \$CARD/);
+});
+
+test('createInstance() stores notes and mode, and writes the ALSA config before the unit', async () => {
+  const alsa = twoDacs();
+  const { service, alsaConfPath } = makeService(alsa);
+  const calls: Call[] = [];
+  const restore = stubAllPlatformCalls(calls);
+  try {
+    const inst = await service.createInstance({
+      name: uniqueName('zone'), host: '127.0.0.1', port: 1704, outputPath: PORT_A, outputDev: 0, confirmedTone: true,
+      notes: 'MZ-140Q input 1, TS cable', outputMode: 'mono',
+    });
+    assert.equal(inst.notes, 'MZ-140Q input 1, TS cable');
+    assert.equal(inst.outputMode, 'mono');
+    const row = db.prepare('SELECT notes, output_mode FROM snapclient_instances WHERE id = ?').get(inst.id) as any;
+    assert.deepEqual({ ...row }, { notes: 'MZ-140Q input 1, TS cable', output_mode: 'mono' });
+    const installs = calls.filter(c => c.kind === 'files.installPrivilegedFile').map(c => c.args[0]);
+    assert.equal(installs[0], alsaConfPath);
+    assert.ok(installs.some((p: string) => p.endsWith('.env')));
+    const conf = calls.find(c => c.kind === 'files.installPrivilegedFile' && c.args[0] === alsaConfPath);
+    assert.equal(conf!.args[1], ALSA_CONF);
+    await service.deleteInstance(inst.id);
+  } finally {
+    restore();
+    alsa.cleanup();
+  }
+});
+
+test('a stereo instance never writes the ALSA config', async () => {
+  const alsa = twoDacs();
+  const { service, alsaConfPath } = makeService(alsa);
+  const calls: Call[] = [];
+  const restore = stubAllPlatformCalls(calls);
+  try {
+    const inst = await service.createInstance({ name: uniqueName('zone'), host: '127.0.0.1', port: 1704, outputPath: PORT_A, outputDev: 0, confirmedTone: true });
+    assert.equal(inst.outputMode, 'stereo');
+    assert.equal(inst.notes, '');
+    assert.ok(!calls.some(c => c.kind === 'files.installPrivilegedFile' && c.args[0] === alsaConfPath));
+    await service.deleteInstance(inst.id);
+  } finally {
+    restore();
+    alsa.cleanup();
+  }
+});
+
+test('updateInstance(): a notes-only change is saved without rewriting files or restarting', async () => {
+  const alsa = twoDacs();
+  const { service } = makeService(alsa);
+  const restore = stubAllPlatformCalls([]);
+  let id = '';
+  try {
+    id = (await service.createInstance({ name: uniqueName('zone'), host: '127.0.0.1', port: 1704, outputPath: PORT_A, outputDev: 0, confirmedTone: true })).id;
+  } finally {
+    restore();
+  }
+  const calls: Call[] = [];
+  const restore2 = stubAllPlatformCalls(calls);
+  try {
+    const updated = await service.updateInstance(id, { notes: 'Input 5, RCA' });
+    assert.equal(updated!.notes, 'Input 5, RCA');
+    assert.ok(!calls.some(c => c.kind === 'files.installPrivilegedFile'));
+    assert.ok(!calls.some(c => c.kind === 'systemd.control'));
+
+    const moded = await service.updateInstance(id, { outputMode: 'balanced' });
+    assert.equal(moded!.outputMode, 'balanced');
+    assert.equal(moded!.notes, 'Input 5, RCA');
+    assert.ok(calls.some(c => c.kind === 'systemd.control' && c.args[1] === 'restart'));
+    await service.deleteInstance(id);
+  } finally {
+    restore2();
+    alsa.cleanup();
+  }
+});
+
+test('updateInstance() rejects an unknown mode, long notes, and mono on a legacy name that is not a card', async () => {
+  const alsa = twoDacs();
+  const { service } = makeService(alsa);
+  const restore = stubAllPlatformCalls([]);
+  const ids: string[] = [];
+  try {
+    const phys = await service.createInstance({ name: uniqueName('zone'), host: '127.0.0.1', port: 1704, outputPath: PORT_A, outputDev: 0, confirmedTone: true });
+    const legacy = await service.createInstance({ name: uniqueName('legacy'), host: '127.0.0.1', port: 1704, soundcard: 'default' });
+    ids.push(phys.id, legacy.id);
+    await assert.rejects(service.updateInstance(phys.id, { outputMode: 'surround' } as any), OutputSelectionError);
+    await assert.rejects(service.updateInstance(phys.id, { notes: 'x'.repeat(501) }), OutputSelectionError);
+    await assert.rejects(service.updateInstance(phys.id, { notes: 42 } as any), OutputSelectionError);
+    await assert.rejects(service.updateInstance(legacy.id, { outputMode: 'mono' }), /hw:CARD=A,DEV=0/);
+    assert.equal((await service.updateInstance(phys.id, { notes: 'x'.repeat(500) }))!.notes.length, 500);
+  } finally {
+    for (const id of ids) await service.deleteInstance(id);
+    restore();
+    alsa.cleanup();
+  }
+});
+
+test('tone in mono/balanced plays through snapmgr_<mode> on the resolved card and writes the ALSA config', async () => {
+  const alsa = twoDacs();
+  const { service, alsaConfPath } = makeService(alsa);
+  const calls: Call[] = [];
+  const restoreAplay = stubAplay(calls);
+  const restoreSudo = stubModuleFn(execModule, 'needsSudo', () => false);
+  try {
+    assert.deepEqual(await service.testOutputTone(PORT_B, 0, 'balanced'), { pcm: 'snapmgr_balanced:CARD=2,DEV=0' });
+    assert.equal(calls[0].args[1][4], 'snapmgr_balanced:CARD=2,DEV=0');
+    assert.equal(readFileSync(alsaConfPath, 'utf8'), ALSA_CONF);
+    assert.deepEqual(await service.testOutputTone(PORT_A, 0), { pcm: 'hw:1,0' });
+    await assert.rejects(service.testOutputTone(PORT_A, 0, 'surround' as any), ToneError);
+  } finally {
+    restoreSudo();
+    restoreAplay();
+    alsa.cleanup();
+  }
+});
+
+test('testInstanceTone() uses the instance mode', async () => {
+  const alsa = twoDacs();
+  const { service } = makeService(alsa);
+  const platform = stubAllPlatformCalls([]);
+  let id = '';
+  try {
+    id = (await service.createInstance({ name: uniqueName('zone'), host: '127.0.0.1', port: 1704, outputPath: PORT_A, outputDev: 0, confirmedTone: true, outputMode: 'mono' })).id;
+  } finally {
+    platform();
+  }
+  const calls: Call[] = [];
+  const restoreAplay = stubAplay(calls);
+  const restoreSudo = stubModuleFn(execModule, 'needsSudo', () => false);
+  try {
+    assert.deepEqual(await service.testInstanceTone(id), { pcm: 'snapmgr_mono:CARD=1,DEV=0' });
+  } finally {
+    restoreSudo();
+    restoreAplay();
+    const cleanupStubs = stubAllPlatformCalls([]);
+    await service.deleteInstance(id);
+    cleanupStubs();
+    alsa.cleanup();
+  }
+});
+
+test('installAlsaConfigIfUsed() writes the config only when an instance needs it', async () => {
+  const alsa = twoDacs();
+  const { service, alsaConfPath } = makeService(alsa);
+  const calls: Call[] = [];
+  const restore = stubAllPlatformCalls(calls);
+  try {
+    db.prepare("UPDATE snapclient_instances SET output_mode = 'stereo'").run();
+    await service.installAlsaConfigIfUsed();
+    assert.ok(!calls.some(c => c.kind === 'files.installPrivilegedFile'));
+    const inst = await snapclientInstanceService.createInstance({ name: uniqueName('legacy'), host: '127.0.0.1', port: 1704, soundcard: 'hw:CARD=A,DEV=0', outputMode: 'balanced' });
+    calls.length = 0;
+    await service.installAlsaConfigIfUsed();
+    assert.deepEqual(calls.filter(c => c.kind === 'files.installPrivilegedFile').map(c => c.args[0]), [alsaConfPath]);
+    await snapclientInstanceService.deleteInstance(inst.id);
+  } finally {
     restore();
     alsa.cleanup();
   }

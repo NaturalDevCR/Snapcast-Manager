@@ -20,6 +20,8 @@ import type {
   TestOutputToneInput,
 } from '@shared/snapclientInstances';
 
+const outputModeSchema = z.enum(['stereo', 'mono', 'balanced']);
+
 // ---- POST /api/snapclient-instances ----
 //
 // An output is either a physical port (outputPath + outputDev; the UI's
@@ -38,6 +40,8 @@ export const createSnapclientInstanceBodySchema = z
     outputDev: z.number().int().min(0).optional(),
     confirmedTone: z.boolean().optional(),
     hostId: z.string().optional(),
+    notes: z.string().max(500).optional(),
+    outputMode: outputModeSchema.optional(),
   })
   .refine(raw => (raw.outputPath !== undefined ? raw.outputDev !== undefined : raw.soundcard !== undefined), {
     message: 'name and an output are required',
@@ -52,6 +56,8 @@ export const createSnapclientInstanceBodySchema = z
       outputDev: raw.outputDev,
       confirmedTone: raw.confirmedTone,
       hostId: raw.hostId,
+      notes: raw.notes,
+      outputMode: raw.outputMode,
     })
   );
 
@@ -59,6 +65,7 @@ export const createSnapclientInstanceBodySchema = z
 export const testOutputToneBodySchema: z.ZodSchema<TestOutputToneInput> = z.object({
   outputPath: z.string().min(1),
   outputDev: z.number().int().min(0),
+  outputMode: outputModeSchema.optional(),
 });
 
 // ---- POST /api/snapclient-instances/:id/:action ----

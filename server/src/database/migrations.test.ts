@@ -209,7 +209,7 @@ test('runMigrations is idempotent: a second run on an already-migrated DB is a n
 const COLUMNS_WITH_NO_OLD_CODE_EQUIVALENT: Record<string, string[]> = {
   users: ['onboarding_step', 'onboarding_dismissed'],
   // Migration 8 (physical output ports) is new too.
-  snapclient_instances: ['output_path', 'output_dev'],
+  snapclient_instances: ['output_path', 'output_dev', 'notes', 'output_mode'],
 };
 
 test('fresh DB via the new migration system is structurally identical to one produced by the OLD code (PRAGMA table_info per table)', () => {
@@ -327,4 +327,17 @@ test('migration 8 creates the unique port index, exempts legacy rows, and heals 
   runMigrations(newDb, migrations);
   assert.ok(newDb.prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_snapclient_instances_output'").get());
   newDb.close();
+});
+
+test('migration 9 gives existing instances empty notes and stereo output', () => {
+  const db = new Database(':memory:');
+  runMigrations(db, migrations.filter(m => m.version < 9));
+  db.prepare("INSERT INTO snapclient_instances (id, name, soundcard) VALUES ('a', 'Spa', 'hw:CARD=A,DEV=0')").run();
+  runMigrations(db, migrations);
+  assert.deepEqual(
+    db.prepare("SELECT notes, output_mode FROM snapclient_instances WHERE id = 'a'").get(),
+    { notes: '', output_mode: 'stereo' },
+  );
+  assert.equal(migrations.find(m => m.version === 9)!.isApplied(db), true);
+  db.close();
 });

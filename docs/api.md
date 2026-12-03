@@ -974,12 +974,14 @@ with kinds `shared-pcm`, `foreign-holder` and `duplicate-client`.
 ### `POST /api/snapclient-instances/outputs/tone` — AUTH — **Zod** (`testOutputToneBodySchema`)
 
 Plays the test tone (1 s, 700 Hz) on a physical port before it is saved.
-The port must be listed by `GET /outputs`.
+The port must be listed by `GET /outputs`. `outputMode` (`stereo`, the
+default, `mono` or `balanced`) plays it the way an instance in that mode
+would, and `pcm` is then the mode's ALSA PCM.
 
 Request body:
 
 ```json
-{ "outputPath": "pci-0000:00:14.0-usb-0:1.2:1.0", "outputDev": 0 }
+{ "outputPath": "pci-0000:00:14.0-usb-0:1.2:1.0", "outputDev": 0, "outputMode": "stereo" }
 ```
 
 Response:
@@ -999,12 +1001,14 @@ wrote on the last start for that port (`null` if none yet, or if it was
 written for a previous port), and `mixerCard` the current ALSA card number
 as a string (for `amixer -c`). For a legacy instance the three output
 fields and `lastStart` are `null` and `mixerCard` is the card id or number
-from `soundcard`.
+from `soundcard`. Every instance also has `notes` (free text, `""` if none)
+and `outputMode` (`stereo`, `mono` or `balanced`; see
+[snapclient-outputs.md](snapclient-outputs.md#output-mode)).
 
 Hand-read. Response:
 
 ```json
-{ "instances": [ { "id": "<uuid>", "name": "<instance-name>", "host": "127.0.0.1", "port": 1704, "soundcard": "hw:2,0", "hostId": null, "instanceNum": 1, "enabled": true, "status": "active", "outputPath": "pci-0000:00:14.0-usb-0:1.2:1.0", "outputDev": 0, "outputPort": "USB 1.2", "lastStart": { "status": "running", "path": "pci-0000:00:14.0-usb-0:1.2:1.0", "port": "USB 1.2", "dev": 0, "pcm": "hw:2,0", "at": "2026-12-02T14:32:00Z" }, "mixerCard": "2" } ] }
+{ "instances": [ { "id": "<uuid>", "name": "<instance-name>", "host": "127.0.0.1", "port": 1704, "soundcard": "hw:2,0", "hostId": null, "instanceNum": 1, "enabled": true, "status": "active", "outputPath": "pci-0000:00:14.0-usb-0:1.2:1.0", "outputDev": 0, "outputPort": "USB 1.2", "lastStart": { "status": "running", "path": "pci-0000:00:14.0-usb-0:1.2:1.0", "port": "USB 1.2", "dev": 0, "pcm": "hw:2,0", "at": "2026-12-02T14:32:00Z" }, "mixerCard": "2", "notes": "Amp input 1", "outputMode": "stereo" } ] }
 ```
 
 ### `POST /api/snapclient-instances` — AUTH — **Zod** (`createSnapclientInstanceBodySchema`)
@@ -1013,7 +1017,10 @@ Creates an instance. `name` is required, and an output is required: either
 a physical port (`outputPath` + `outputDev`) or a legacy `soundcard`. `host`
 defaults to `127.0.0.1`, `port` defaults to 1704. The UI always sends
 `outputPath` + `outputDev` with `confirmedTone: true`; `soundcard` is still
-accepted for existing API clients.
+accepted for existing API clients. Optional: `notes` (at most 500
+characters) and `outputMode` (`stereo` by default, `mono` or `balanced`).
+`mono` and `balanced` on a legacy `soundcard` need a card/device name such
+as `hw:CARD=A,DEV=0`.
 
 Request body (physical port):
 
@@ -1030,7 +1037,7 @@ Legacy request body:
 `hostId` optional. Response:
 
 ```json
-{ "instance": { "id": "<uuid>", "name": "<instance-name>", "host": "127.0.0.1", "port": 1704, "soundcard": "hw:CARD=Headphones,DEV=0", "hostId": null, "instanceNum": 1, "enabled": true, "status": "active", "outputPath": null, "outputDev": null, "outputPort": null, "lastStart": null, "mixerCard": "Headphones" } }
+{ "instance": { "id": "<uuid>", "name": "<instance-name>", "host": "127.0.0.1", "port": 1704, "soundcard": "hw:CARD=Headphones,DEV=0", "hostId": null, "instanceNum": 1, "enabled": true, "status": "active", "outputPath": null, "outputDev": null, "outputPort": null, "lastStart": null, "mixerCard": "Headphones", "notes": "", "outputMode": "stereo" } }
 ```
 
 Errors: `400` when neither `outputPath`+`outputDev` nor `soundcard` is given
@@ -1040,7 +1047,10 @@ not confirmed) (`{ "error" }`).
 ### `PUT /api/snapclient-instances/:id` — AUTH — hand-read (deliberately unvalidated)
 
 Partial update of `name`, `host`, `port`, `soundcard`, `hostId`,
-`outputPath`, `outputDev` and `confirmedTone`. The raw body is passed
+`outputPath`, `outputDev`, `confirmedTone`, `notes` and `outputMode`. The
+service checks `notes` (text, at most 500 characters) and `outputMode`. A
+change to `notes` alone is saved without rewriting the unit or restarting
+the instance. The raw body is passed
 through (no Zod gate — matching the pre-existing behavior;
 see `schemas/snapclientInstances.ts`'s header comment). Switching a legacy
 instance to a physical port uses `outputPath` + `outputDev` + `confirmedTone: true`;
@@ -1055,7 +1065,7 @@ Request body:
 Response:
 
 ```json
-{ "instance": { "id": "<uuid>", "name": "<instance-name>", "host": "127.0.0.1", "port": 1704, "soundcard": "hw:2,0", "hostId": null, "instanceNum": 1, "enabled": true, "status": "active", "outputPath": "pci-0000:00:14.0-usb-0:1.2:1.0", "outputDev": 0, "outputPort": "USB 1.2", "lastStart": null, "mixerCard": "2" } }
+{ "instance": { "id": "<uuid>", "name": "<instance-name>", "host": "127.0.0.1", "port": 1704, "soundcard": "hw:2,0", "hostId": null, "instanceNum": 1, "enabled": true, "status": "active", "outputPath": "pci-0000:00:14.0-usb-0:1.2:1.0", "outputDev": 0, "outputPort": "USB 1.2", "lastStart": null, "mixerCard": "2", "notes": "", "outputMode": "stereo" } }
 ```
 
 For a physical instance `soundcard` is the `hw:N,D` resolved when the port
@@ -1066,7 +1076,7 @@ to a name, and a GET-then-PUT of a whole object keeps working.
 
 Errors: `404` "Instance not found". `400` `{ "error" }` when the service
 rejects the port (not connected, in use by another instance, tone not
-confirmed).
+confirmed), the notes or the output mode.
 
 ### `DELETE /api/snapclient-instances/:id` — AUTH
 

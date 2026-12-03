@@ -61,8 +61,8 @@ router.get('/diagnostics', async (_req: Request, res: Response) => {
 // Test tone on a port before saving it.
 router.post('/outputs/tone', validate({ body: testOutputToneBodySchema }), async (req: Request, res: Response) => {
   try {
-    const { outputPath, outputDev } = (req as ValidatedRequest<TestOutputToneInput>).validated.body;
-    res.json(await snapclientInstanceService.testOutputTone(outputPath, outputDev));
+    const { outputPath, outputDev, outputMode } = (req as ValidatedRequest<TestOutputToneInput>).validated.body;
+    res.json(await snapclientInstanceService.testOutputTone(outputPath, outputDev, outputMode));
   } catch (err: any) {
     sendError(res, err);
   }

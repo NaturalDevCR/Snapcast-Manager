@@ -193,6 +193,7 @@ async function start(): Promise<void> {
   try {
     await pipeSourceService.migrateRadioUnitsToUnprivileged();
     await snapclientInstanceService.migrateUnitsToUnprivileged();
+    await snapclientInstanceService.installAlsaConfigIfUsed();
   } catch (err) {
     log.error({ err }, '[startup] Moving generated units off root failed unexpectedly');
   }
