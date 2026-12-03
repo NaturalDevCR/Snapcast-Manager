@@ -25,7 +25,12 @@ const tone = ref<{ state: 'idle' | 'playing' | 'played' | 'failed'; message: str
 const key = (o: { path: string; device: number }) => `${o.path}#${o.device}`;
 const selectedKey = computed(() => (props.modelValue ? `${props.modelValue.outputPath}#${props.modelValue.outputDev}` : ''));
 
+// Bumped on every selection change and every new tone request, so a response
+// that arrives after either is ignored instead of marking the wrong port as tested.
+let toneRequest = 0;
+
 watch(selectedKey, () => {
+  toneRequest++;
   tone.value = { state: 'idle', message: '' };
 });
 
@@ -40,11 +45,17 @@ function select(o: PhysicalOutput) {
 
 async function playTone() {
   if (!props.modelValue) return;
+  const request = ++toneRequest;
+  const target = selectedKey.value;
+  emit('update:confirmed', false);
   tone.value = { state: 'playing', message: '' };
+  const stale = () => request !== toneRequest || target !== selectedKey.value;
   try {
     const { pcm } = await store.testOutputTone(props.modelValue);
+    if (stale()) return;
     tone.value = { state: 'played', message: t('clientDashboard.tonePlayed', { pcm }) };
   } catch (err: any) {
+    if (stale()) return;
     tone.value = { state: 'failed', message: t('clientDashboard.toneFailed', { error: err.message }) };
   }
 }

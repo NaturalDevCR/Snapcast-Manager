@@ -71,4 +71,49 @@ describe('OutputPicker', () => {
     expect(w.text()).toContain('Tone failed: Device or resource busy');
     expect((w.find('input[type="checkbox"]').element as HTMLInputElement).disabled).toBe(true);
   });
+
+  it('ignores a tone result that arrives after the selection moved to another port', async () => {
+    const a = { outputPath: outputs[0]!.path, outputDev: 0 };
+    const b = { outputPath: outputs[1]!.path, outputDev: 0 };
+    const w = mountPicker({ modelValue: a, instanceId: 'other' });
+    const store = useSnapclientInstancesStore();
+    let resolveA!: (v: { pcm: string }) => void;
+    store.testOutputTone = vi.fn().mockReturnValue(new Promise((r) => { resolveA = r; }));
+    await w.find('[data-test="test-tone"]').trigger('click');
+    await w.setProps({ modelValue: b });
+    resolveA({ pcm: 'hw:1,0' });
+    await flushPromises();
+    expect(w.text()).not.toContain('Played on hw:1,0');
+    expect((w.find('input[type="checkbox"]').element as HTMLInputElement).disabled).toBe(true);
+  });
+
+  it('ignores a late tone error from a port that is no longer selected', async () => {
+    const a = { outputPath: outputs[0]!.path, outputDev: 0 };
+    const b = { outputPath: outputs[1]!.path, outputDev: 0 };
+    const w = mountPicker({ modelValue: a, instanceId: 'other' });
+    const store = useSnapclientInstancesStore();
+    let rejectA!: (e: Error) => void;
+    store.testOutputTone = vi.fn().mockReturnValue(new Promise((_, r) => { rejectA = r; }));
+    await w.find('[data-test="test-tone"]').trigger('click');
+    await w.setProps({ modelValue: b });
+    rejectA(new Error('boom'));
+    await flushPromises();
+    expect(w.text()).not.toContain('Tone failed');
+  });
+
+  it('playing again clears an earlier confirmation, even if the new tone fails', async () => {
+    const w = mountPicker({ modelValue: { outputPath: outputs[0]!.path, outputDev: 0 } });
+    const store = useSnapclientInstancesStore();
+    store.testOutputTone = vi.fn().mockResolvedValue({ pcm: 'hw:1,0' });
+    await w.find('[data-test="test-tone"]').trigger('click');
+    await flushPromises();
+    await w.find('input[type="checkbox"]').setValue(true);
+    expect(w.emitted('update:confirmed')!.slice(-1)[0]).toEqual([true]);
+
+    store.testOutputTone = vi.fn().mockRejectedValue(new Error('Device or resource busy'));
+    await w.find('[data-test="test-tone"]').trigger('click');
+    await flushPromises();
+    expect(w.emitted('update:confirmed')!.slice(-1)[0]).toEqual([false]);
+    expect((w.find('input[type="checkbox"]').element as HTMLInputElement).disabled).toBe(true);
+  });
 });
