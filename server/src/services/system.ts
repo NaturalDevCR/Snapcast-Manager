@@ -174,7 +174,6 @@ export class SystemService {
    * package (per task-59-brief.md's current-state analysis). */
   private static readonly KNOWN_SERVICE_UNITS: Partial<Record<string, string>> = {
     snapserver: 'snapserver.service',
-    snapclient: 'snapclient.service',
     mpd: 'mpd.service',
     mympd: 'mympd.service',
     'shairport-sync': 'shairport-sync.service',
@@ -349,9 +348,11 @@ export class SystemService {
       return result;
     }
     if (pkg === 'snapclient') {
-      const result = await this.updateSnapclientFromGitHub(false);
-      await this.verifyServiceOrRollback(pkg, knownUnit!, backup);
-      return result;
+      // No service check: the installer stops and disables the package's
+      // own snapclient.service on purpose, because Snapcast Manager runs
+      // its own instances. Waiting for it to come up always failed.
+      await this.ensureAlsaUtils();
+      return this.updateSnapclientFromGitHub(false);
     }
     if (pkg === 'snapserver') {
       const result = await this.updateSnapserverFromGitHub(false);
@@ -518,6 +519,7 @@ export class SystemService {
     }
 
     if (pkg === 'snapclient') {
+      await this.ensureAlsaUtils();
       return this.updateSnapclientFromGitHub(clean);
     }
 
@@ -711,6 +713,23 @@ export class SystemService {
     }
 
     return this.executeDebUpdate(asset.browser_download_url, asset.name, clean, 'snapserver', asset.size, asset.digest);
+  }
+
+  /**
+   * Snapclient instances need aplay (card list, test tone) and amixer and
+   * alsactl (mixer). The snapclient .deb does not depend on alsa-utils, and
+   * minimal Debian images ship without it.
+   */
+  private async ensureAlsaUtils(): Promise<void> {
+    try {
+      await run('which', ['aplay']);
+      return;
+    } catch {
+      // Missing: install it below.
+    }
+    jobService.log('Installing alsa-utils (aplay, amixer, alsamixer)...');
+    await apt.update();
+    await apt.install(['alsa-utils']);
   }
 
   private async updateSnapclientFromGitHub(clean: boolean = false): Promise<string> {
