@@ -134,6 +134,27 @@ test('DAC that appears during the wait is picked up', async () => {
   }
 });
 
+test('SNAPCLIENT_OPTS is split on spaces but never glob-expanded', async () => {
+  const s = sandbox();
+  try {
+    s.alsa.addCard({ number: 4, ...APPLE }).link(USB, 4);
+    // A file in the launcher's cwd that `a[0-9]` would match.
+    writeFileSync(path.join(s.dir, 'a1'), '');
+    const child = spawn('sh', [LAUNCHER], {
+      cwd: s.dir,
+      env: env(s, { SNAPCLIENT_OUTPUT_PATH: USB, SNAPCLIENT_OUTPUT_DEV: '0', SNAPCLIENT_OPTS: '-h 127.0.0.1 --hostID a[0-9] --instance 1' }),
+    });
+    await waitFor(() => existsSync(s.argsFile));
+    const args = readFileSync(s.argsFile, 'utf8');
+    assert.match(args, /--hostID a\[0-9\] --instance 1/);
+    assert.doesNotMatch(args, /--hostID a1/);
+    child.kill('SIGTERM');
+    await new Promise(r => child.on('close', r));
+  } finally {
+    cleanup(s);
+  }
+});
+
 test('passes SNAPCLIENT_OPTS through and adds -s with the resolved PCM', async () => {
   const s = sandbox();
   try {

@@ -125,10 +125,13 @@ resolve "$WAIT"
 write_state running "$PCM"
 echo "snapclient-launch: $OUTPUT_PATH -> $PCM" >&2
 
-# OPTS is split on spaces on purpose, like systemd's $SNAPCLIENT_OPTS.
+# OPTS is split on spaces on purpose, like systemd's $SNAPCLIENT_OPTS, but
+# systemd does not expand globs, so turn them off for this expansion.
 # shellcheck disable=SC2086
+set -f
 "$SNAPCLIENT_BIN" $OPTS -s "$PCM" &
 child=$!
+set +f
 sleeper=""
 
 stop() {
