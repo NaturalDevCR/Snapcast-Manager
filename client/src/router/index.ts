@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import Dashboard from '../views/Dashboard.vue'
 import ClientDashboard from '../views/ClientDashboard.vue'
+import AlsaMixer from '../views/AlsaMixer.vue'
 import Login from '../views/Login.vue'
 import ServerConfig from '../views/ServerConfig.vue'
 import Security from '../views/Security.vue'
@@ -80,6 +81,14 @@ const router = createRouter({
       path: '/client',
       name: 'client-dashboard',
       component: ClientDashboard,
+      meta: { requiresAuth: true }
+    },
+    {
+      // ALSA mixer (docs/superpowers/specs/2026-12-03-alsa-mixer-design.md).
+      // Under /client so client-only installs keep it (utils/clientMode.ts).
+      path: '/client/mixer',
+      name: 'alsa-mixer',
+      component: AlsaMixer,
       meta: { requiresAuth: true }
     },
     {

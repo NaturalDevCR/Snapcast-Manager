@@ -39,6 +39,8 @@ import enTools from '../locales/en/tools.json';
 import esTools from '../locales/es/tools.json';
 import enRouting from '../locales/en/routing.json';
 import esRouting from '../locales/es/routing.json';
+import enMixer from '../locales/en/mixer.json';
+import esMixer from '../locales/es/mixer.json';
 import { useUIStore } from '../stores/ui';
 
 // A fresh i18n instance per mount (not the app's shared singleton) so tests
@@ -51,8 +53,8 @@ export function createTestI18n() {
     locale: 'en',
     fallbackLocale: 'en',
     messages: {
-      en: { common: enCommon, layout: enLayout, login: enLogin, setup: enSetup, onboarding: enOnboarding, dashboard: enDashboard, logs: enLogs, security: enSecurity, diagnostics: enDiagnostics, watchdogs: enWatchdogs, serverConfig: enServerConfig, pipeSources: enPipeSources, clientDashboard: enClientDashboard, tools: enTools, routing: enRouting },
-      es: { common: esCommon, layout: esLayout, login: esLogin, setup: esSetup, onboarding: esOnboarding, dashboard: esDashboard, logs: esLogs, security: esSecurity, diagnostics: esDiagnostics, watchdogs: esWatchdogs, serverConfig: esServerConfig, pipeSources: esPipeSources, clientDashboard: esClientDashboard, tools: esTools, routing: esRouting },
+      en: { common: enCommon, layout: enLayout, login: enLogin, setup: enSetup, onboarding: enOnboarding, dashboard: enDashboard, logs: enLogs, security: enSecurity, diagnostics: enDiagnostics, watchdogs: enWatchdogs, serverConfig: enServerConfig, pipeSources: enPipeSources, clientDashboard: enClientDashboard, tools: enTools, routing: enRouting, mixer: enMixer },
+      es: { common: esCommon, layout: esLayout, login: esLogin, setup: esSetup, onboarding: esOnboarding, dashboard: esDashboard, logs: esLogs, security: esSecurity, diagnostics: esDiagnostics, watchdogs: esWatchdogs, serverConfig: esServerConfig, pipeSources: esPipeSources, clientDashboard: esClientDashboard, tools: esTools, routing: esRouting, mixer: esMixer },
     },
   });
 }

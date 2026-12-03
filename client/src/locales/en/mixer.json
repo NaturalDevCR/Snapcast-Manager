@@ -1,0 +1,19 @@
+{
+  "title": "ALSA mixer",
+  "description": "Volume, mute and options of every sound card, like alsamixer. Changes apply at once and are kept after a reboot.",
+  "refresh": "Refresh",
+  "cards": "Sound cards",
+  "noCards": "No sound cards found",
+  "noCardsDescription": "ALSA lists no cards on this host. Check that the DACs are connected and that snd-usb-audio is loaded.",
+  "noControls": "This card has no playback controls.",
+  "needsAlsaUtils": "The mixer needs amixer from alsa-utils (apt install alsa-utils).",
+  "muted": "Muted",
+  "channelsDiffer": "L/R differ",
+  "adjustChannels": "Adjust L/R",
+  "joinChannels": "Move channels together",
+  "soundOn": "{name} sound on",
+  "volumeOf": "{name} volume",
+  "volumeOfChannel": "{name} volume, {channel}",
+  "writeFailed": "Could not change the mixer: {error}",
+  "savedNote": "Saved automatically with alsactl store, so settings survive a reboot."
+}

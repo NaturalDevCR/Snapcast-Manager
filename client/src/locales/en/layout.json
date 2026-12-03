@@ -38,5 +38,6 @@
   "theme": "Theme",
   "version": "Version {version}",
   "viewOnGithub": "View on GitHub",
-  "primaryNav": "Main navigation"
+  "primaryNav": "Main navigation",
+  "mixer": "ALSA mixer"
 }

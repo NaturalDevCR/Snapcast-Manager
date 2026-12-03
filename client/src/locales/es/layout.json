@@ -38,5 +38,6 @@
   "theme": "Tema",
   "version": "Versión {version}",
   "viewOnGithub": "Ver en GitHub",
-  "primaryNav": "Navegación principal"
+  "primaryNav": "Navegación principal",
+  "mixer": "Mezclador ALSA"
 }
