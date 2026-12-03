@@ -49,6 +49,12 @@ const lastStartProblem = computed(() => {
       </button>
     </div>
 
+    <span
+      v-if="instance.outputMode && instance.outputMode !== 'stereo'"
+      data-test="output-mode-badge"
+      class="block w-fit px-1.5 py-0.5 rounded bg-brand-primary/10 border border-brand-primary/20 text-brand-primary text-[10px] font-semibold"
+    >{{ t('clientDashboard.outputMode') }}: {{ t(instance.outputMode === 'mono' ? 'clientDashboard.outputModeMono' : 'clientDashboard.outputModeBalanced') }}</span>
+
     <template v-if="instance.outputPath">
       <p class="text-xs font-semibold text-text-main">{{ t('clientDashboard.outputPort') }}: {{ instance.outputPort }}</p>
       <p class="text-[10px] font-mono text-text-muted break-all">{{ instance.outputPath }} · PCM {{ instance.outputDev }}</p>

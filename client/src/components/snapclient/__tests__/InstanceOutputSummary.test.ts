@@ -7,7 +7,7 @@ import type { SnapclientInstance } from '../../../stores/snapclientInstances';
 const base: SnapclientInstance = {
   id: 'i1', name: 'Spa 1', host: '127.0.0.1', port: 1704, soundcard: 'hw:1,0', hostId: null, instanceNum: 1,
   enabled: true, status: 'active', outputPath: 'pci-0000:00:14.0-usb-0:1.2:1.0', outputDev: 0, outputPort: 'USB 1.2',
-  lastStart: null, mixerCard: '1',
+  lastStart: null, mixerCard: '1', notes: '', outputMode: 'stereo',
 };
 
 function render(instance: Partial<SnapclientInstance>) {
@@ -19,6 +19,12 @@ describe('InstanceOutputSummary', () => {
     const w = render({ outputPath: null, outputDev: null, outputPort: null, soundcard: 'hw:CARD=A_1,DEV=0' });
     expect(w.text()).toContain('hw:CARD=A_1,DEV=0');
     expect(w.text()).toContain('By name (may change after a reboot)');
+  });
+
+  it('shows the output mode only when it is not stereo', () => {
+    expect(render({}).find('[data-test="output-mode-badge"]').exists()).toBe(false);
+    expect(render({ outputMode: 'mono' }).find('[data-test="output-mode-badge"]').text()).toBe('Output mode: Mono');
+    expect(render({ outputMode: 'balanced' }).find('[data-test="output-mode-badge"]').text()).toBe('Output mode: Balanced');
   });
 
   it('physical instance: shows the port and path', () => {

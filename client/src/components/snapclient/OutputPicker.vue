@@ -5,6 +5,7 @@
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useSnapclientInstancesStore, type PhysicalOutput, type SilentUsbAudio } from '../../stores/snapclientInstances';
+import type { OutputMode } from '@shared/snapclientInstances';
 
 type Selection = { outputPath: string; outputDev: number };
 
@@ -16,7 +17,9 @@ const props = withDefaults(defineProps<{
   zoneName: string;
   modelValue: Selection | null;
   confirmed: boolean;
-}>(), { silent: () => [] });
+  /** The tone plays the way the instance would. */
+  outputMode?: OutputMode;
+}>(), { silent: () => [], outputMode: 'stereo' });
 const emit = defineEmits<{ 'update:modelValue': [Selection]; 'update:confirmed': [boolean] }>();
 
 const { t } = useI18n({ useScope: 'global' });
@@ -53,7 +56,7 @@ async function playTone() {
   tone.value = { state: 'playing', message: '' };
   const stale = () => request !== toneRequest || target !== selectedKey.value;
   try {
-    const { pcm } = await store.testOutputTone(props.modelValue);
+    const { pcm } = await store.testOutputTone({ ...props.modelValue, outputMode: props.outputMode });
     if (stale()) return;
     tone.value = { state: 'played', message: t('clientDashboard.tonePlayed', { pcm }) };
   } catch (err: any) {

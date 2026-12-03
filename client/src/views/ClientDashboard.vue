@@ -18,6 +18,10 @@ import JobLogPanel from '../components/JobLogPanel.vue';
 import OutputPicker from '../components/snapclient/OutputPicker.vue';
 import InstanceOutputSummary from '../components/snapclient/InstanceOutputSummary.vue';
 import OutputDiagnostics from '../components/snapclient/OutputDiagnostics.vue';
+import OutputModeSelect from '../components/snapclient/OutputModeSelect.vue';
+import type { OutputMode } from '@shared/snapclientInstances';
+
+const NOTES_MAX = 500;
 
 const { t } = useI18n({ useScope: 'global' });
 const systemStore = useSystemStore();
@@ -29,7 +33,7 @@ const showModal = ref(false);
 const editingInstance = ref<SnapclientInstance | null>(null);
 
 type OutputSelection = { outputPath: string; outputDev: number };
-const form = ref({ name: '', host: '127.0.0.1', port: 1704, hostId: '' });
+const form = ref({ name: '', host: '127.0.0.1', port: 1704, hostId: '', notes: '', outputMode: 'stereo' as OutputMode });
 const output = ref<OutputSelection | null>(null);
 const outputConfirmed = ref(false);
 // A legacy (name-based) instance keeps its output unless the user opts in.
@@ -53,7 +57,7 @@ const canSave = computed(() => {
 
 async function openCreate() {
   editingInstance.value = null;
-  form.value = { name: '', host: '127.0.0.1', port: 1704, hostId: '' };
+  form.value = { name: '', host: '127.0.0.1', port: 1704, hostId: '', notes: '', outputMode: 'stereo' };
   output.value = null;
   outputConfirmed.value = false;
   switchingToPhysical.value = false;
@@ -63,7 +67,14 @@ async function openCreate() {
 
 async function openEdit(inst: SnapclientInstance) {
   editingInstance.value = inst;
-  form.value = { name: inst.name, host: inst.host, port: inst.port, hostId: inst.hostId || '' };
+  form.value = {
+    name: inst.name,
+    host: inst.host,
+    port: inst.port,
+    hostId: inst.hostId || '',
+    notes: inst.notes ?? '',
+    outputMode: inst.outputMode ?? 'stereo',
+  };
   output.value = inst.outputPath !== null && inst.outputDev !== null ? { outputPath: inst.outputPath, outputDev: inst.outputDev } : null;
   outputConfirmed.value = false;
   switchingToPhysical.value = false;
@@ -86,6 +97,8 @@ async function submitForm() {
     host: form.value.host,
     port: form.value.port,
     hostId: form.value.hostId || undefined,
+    notes: form.value.notes,
+    outputMode: form.value.outputMode,
   };
   const outputFields =
     output.value && outputChanged.value
@@ -348,6 +361,14 @@ onMounted(async () => {
                   <span class="text-[10px] font-semibold text-text-muted uppercase tracking-wider">{{ t('clientDashboard.instanceNumber') }}</span>
                   <span class="text-xs font-mono text-brand-primary">{{ inst.instanceNum }}</span>
                 </div>
+                <p
+                  v-if="inst.notes"
+                  data-test="instance-notes-text"
+                  class="flex items-start gap-2 p-2.5 rounded-xl bg-inset border border-line text-xs text-text-main whitespace-pre-line break-words"
+                >
+                  <span class="material-symbols-outlined text-[0.95rem] text-text-muted" aria-hidden="true">description</span>
+                  <span class="min-w-0">{{ inst.notes }}</span>
+                </p>
                 <!-- Soundcard -->
                 <InstanceOutputSummary :instance="inst" @tone="handleInstanceTone(inst)" />
 
@@ -431,7 +452,14 @@ onMounted(async () => {
                   :silent="instanceStore.silentUsbAudio"
                   :instance-id="editingInstance?.id ?? null"
                   :zone-name="form.name"
+                  :output-mode="form.outputMode"
                 />
+              </div>
+
+              <!-- Output mode -->
+              <div>
+                <label class="text-[10px] font-semibold text-text-muted uppercase tracking-wider block mb-1.5">{{ t('clientDashboard.outputMode') }}</label>
+                <OutputModeSelect v-model="form.outputMode" />
               </div>
 
               <!-- Host + Port -->
@@ -454,6 +482,23 @@ onMounted(async () => {
                   </i18n-t>
                 </label>
                 <input v-model="form.hostId" type="text" :placeholder="t('clientDashboard.hostIdPlaceholder')" class="w-full bg-inset border border-line rounded-xl px-4 py-2.5 text-sm text-text-main placeholder:text-text-muted/60 focus:outline-none focus:border-brand-primary/50" />
+              </div>
+
+              <!-- Notes -->
+              <div>
+                <label for="instance-notes" class="flex justify-between text-[10px] font-semibold text-text-muted uppercase tracking-wider mb-1.5">
+                  <span>{{ t('clientDashboard.notes') }} <span class="normal-case font-normal">({{ t('clientDashboard.notesOptional') }})</span></span>
+                  <span class="font-mono normal-case">{{ t('clientDashboard.notesCount', { count: form.notes.length, max: NOTES_MAX }) }}</span>
+                </label>
+                <textarea
+                  id="instance-notes"
+                  v-model="form.notes"
+                  data-test="instance-notes"
+                  rows="3"
+                  :maxlength="NOTES_MAX"
+                  :placeholder="t('clientDashboard.notesPlaceholder')"
+                  class="w-full bg-inset border border-line rounded-xl px-4 py-2.5 text-sm text-text-main placeholder:text-text-muted/60 focus:outline-none focus:border-brand-primary/50 resize-y"
+                ></textarea>
               </div>
             </div>
 

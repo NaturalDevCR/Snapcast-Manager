@@ -68,12 +68,22 @@ describe('OutputPicker', () => {
 
     await w.find('[data-test="test-tone"]').trigger('click');
     await flushPromises();
-    expect(store.testOutputTone).toHaveBeenCalledWith({ outputPath: outputs[0]!.path, outputDev: 0 });
+    expect(store.testOutputTone).toHaveBeenCalledWith({ outputPath: outputs[0]!.path, outputDev: 0, outputMode: 'stereo' });
     expect(w.text()).toContain('Played on hw:1,0');
     expect(checkbox().disabled).toBe(false);
     await w.find('input[type="checkbox"]').setValue(true);
     expect(w.emitted('update:confirmed')!.slice(-1)[0]).toEqual([true]);
     expect(w.text()).toContain('I heard the tone in Spa 1');
+  });
+
+  it('plays the tone in the output mode the form has chosen', async () => {
+    const w = mountPicker({ modelValue: { outputPath: outputs[0]!.path, outputDev: 0 }, outputMode: 'balanced' });
+    const store = useSnapclientInstancesStore();
+    store.testOutputTone = vi.fn().mockResolvedValue({ pcm: 'snapmgr_balanced:CARD=1,DEV=0' });
+    await w.find('[data-test="test-tone"]').trigger('click');
+    await flushPromises();
+    expect(store.testOutputTone).toHaveBeenCalledWith({ outputPath: outputs[0]!.path, outputDev: 0, outputMode: 'balanced' });
+    expect(w.text()).toContain('Played on snapmgr_balanced:CARD=1,DEV=0');
   });
 
   it('shows the tone error and keeps the confirmation disabled', async () => {

@@ -86,6 +86,44 @@ describe('ClientDashboard.vue', () => {
     expect(links[0]!.text()).toContain('Open mixer');
   });
 
+  it('shows an instance note on its card', async () => {
+    const wrapper = await mountSmokeTest(ClientDashboard, '/client');
+    useSystemStore().installedPackages.snapclient = true;
+    useSnapclientInstancesStore().instances = [
+      { id: 'inst-1', name: 'Spa', host: '127.0.0.1', port: 1704, soundcard: 'hw:1,0', instanceNum: 0, status: 'active', notes: 'MZ-140Q input 1\nTS cable', outputMode: 'mono' } as any,
+      { id: 'inst-2', name: 'Patio', host: '127.0.0.1', port: 1704, soundcard: 'default', instanceNum: 1, status: 'active', notes: '' } as any,
+    ];
+    await nextTick();
+
+    const notes = wrapper.findAll('[data-test="instance-notes-text"]');
+    expect(notes).toHaveLength(1);
+    expect(notes[0]!.text()).toContain('MZ-140Q input 1');
+    expect(wrapper.find('[data-test="output-mode-badge"]').text()).toContain('Mono');
+  });
+
+  it('editing an instance sends its notes and output mode', async () => {
+    const wrapper = await mountSmokeTest(ClientDashboard, '/client');
+    const instanceStore = useSnapclientInstancesStore();
+    useSystemStore().installedPackages.snapclient = true;
+    instanceStore.instances = [
+      { id: 'inst-1', name: 'Spa', host: '127.0.0.1', port: 1704, soundcard: 'hw:CARD=A,DEV=0', instanceNum: 0, status: 'active', outputPath: null, outputDev: null, notes: 'old', outputMode: 'stereo' } as any,
+    ];
+    await nextTick();
+    vi.spyOn(instanceStore, 'fetchOutputs').mockResolvedValue(undefined as any);
+    vi.spyOn(instanceStore, 'fetchInstances').mockResolvedValue();
+    vi.spyOn(instanceStore, 'fetchDiagnostics').mockResolvedValue();
+    const update = vi.spyOn(instanceStore, 'updateInstance').mockResolvedValue({} as any);
+
+    await wrapper.findAll('button').find((b) => b.text() === 'Edit')!.trigger('click');
+    await flushPromises();
+    await wrapper.find('[data-test="instance-notes"]').setValue('Input 1, TS cable');
+    await wrapper.find('[data-test="output-mode-mono"] input').setValue(true);
+    await wrapper.findAll('button').find((b) => b.text() === 'Save Changes')!.trigger('click');
+    await flushPromises();
+
+    expect(update).toHaveBeenCalledWith('inst-1', expect.objectContaining({ notes: 'Input 1, TS cable', outputMode: 'mono' }));
+  });
+
   // Task 31: instance deletion used to call window.confirm() directly. It
   // now opens ConfirmDestructive (type-the-name-to-confirm) instead -- this
   // is the representative real-view integration test for that primitive,
