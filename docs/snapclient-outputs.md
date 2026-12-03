@@ -85,8 +85,11 @@ For each zone, one at a time:
 ### 3. After a reboot
 
 1. Reboot the host.
-2. Wait for all instances to show **Running**. A DAC that appears late
-   shows "Missing DAC … (waiting)" for a few seconds, then starts.
+2. Wait for all instances to show **Running**. An instance whose DAC
+   appears late waits for it (up to 30 s) and then starts normally. Only a
+   DAC still absent after 30 s shows "Missing DAC on <port> (waiting)";
+   systemd then retries every 5 s plus the 30 s wait, so it starts by
+   itself once the DAC shows up.
 3. Repeat the room walk from step 2. The PCM numbers may differ from
    before the reboot; the rooms must not.
 
@@ -99,8 +102,10 @@ For each zone, one at a time:
 ### 5. A missing DAC
 
 1. Unplug one DAC while everything plays.
-2. Its zone stops within a few seconds and shows "Missing DAC on <port>
-   (waiting)"; the other seven keep playing.
+2. Within about 2 s its zone stops and shows "DAC on <port> disappeared;
+   restarting"; the other seven keep playing. About 35 s later (5 s
+   restart delay plus the 30 s wait for the DAC) it shows "Missing DAC on
+   <port> (waiting)" and keeps retrying.
 3. Plug it back into the same port. Its zone starts again by itself.
 
 Useful commands on the host:

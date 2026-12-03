@@ -155,7 +155,7 @@ each link to `controlC<N>`, drop the `usbv2` twin when its `usb` sibling
 points at the same card, read the card name from `/proc/asound/cards` and
 each `pcm<D>p/info` (playback only, name from `name:`). Returns
 `{ path, port, cardNumber, cardName, device, deviceName, pcm, inUseBy }`
-where `port` is a short label (`USB 1-1.2`, `PCI 00:1f.3`) and `pcm` is the
+where `port` is a short label (`USB 1.2`, `PCI 00:1f.3`) and `pcm` is the
 current `hw:N,D`. `inUseBy` names the instance using that output: a
 physical-port row with the same path (or its twin) and DEV, or a legacy row
 whose `CARD=<id>` resolves to that card number right now. Takes a root prefix so tests run against a fake tree.
