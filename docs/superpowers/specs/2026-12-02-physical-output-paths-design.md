@@ -164,14 +164,16 @@ HDMI/SPDIF/DisplayPort are filtered like today.
 **Instance view:** each instance gains `outputPath`, `outputDev`, and
 `lastStart` (parsed state file: status, pcm, path, at) or `null`.
 
-**Create/update:** create requires `outputPath` + `outputDev` and
-`confirmedTone: true`. Update of a legacy row may keep its `soundcard`
-(name, host, port and host ID edits keep working) or switch to
-`outputPath` + `outputDev`. A new `outputPath` must currently exist in the
-listing. Switching an instance to a physical port requires
-`confirmedTone: true` in the body (the user ticked "I heard the tone");
-the route rejects the switch without it. Update keeps `host_id` and
-`instance_num`, rewrites unit + env, `daemon-reload`, restarts if enabled.
+`mixerCard` (the card for the ALSA mixer endpoints) is the card ID for
+legacy rows and the port's current card number for physical rows, or null
+when the DAC is missing.
+
+**Create/update:** the UI always creates instances with `outputPath` +
+`outputDev` and `confirmedTone: true`. The API still accepts a legacy
+`soundcard` on create so existing scripts keep working. Update of a legacy
+row may keep its `soundcard` (name, host, port and host ID edits keep
+working) or switch to `outputPath` + `outputDev`. A new or changed
+`outputPath` must currently exist in the listing.
 
 **Tone (`POST /snapclient-instances/:id/tone`, `POST
 /snapclient-instances/outputs/tone` with `{ outputPath, outputDev }`):**

@@ -1,0 +1,112 @@
+# Snapclient outputs
+
+Each snapclient instance plays through one ALSA output. Snapcast Manager
+can bind an instance to a **physical port** so it keeps its DAC after a
+reboot, even with several identical USB DACs.
+
+## Why names are not enough
+
+Linux names sound cards in the order it detects them. Identical USB DACs
+get `A`, `A_1`, `A_2`, … and card numbers `1`, `2`, `3`, … in that order,
+which can change between boots. An instance saved as `hw:CARD=A_1,DEV=0`
+can end up on a different DAC without any error.
+
+A port under `/dev/snd/by-path/` (for example
+`pci-0000:00:14.0-usb-0:1.2:1.0`) names the physical USB port, so it does
+not change.
+
+## How it works
+
+- The output list shows, for each port: the card name, a short port label
+  (`USB 1.2`, `PCI 00:1f.3`), the full path, and the PCM it maps to right
+  now (`hw:2,0 now`). HDMI and S/PDIF outputs are not listed.
+- A port can only be saved after you play the **test tone** on it and tick
+  "I heard the tone in <zone>".
+- On every start of the instance (boot, manual start, automatic restart),
+  `server/scripts/snapclient-launch.sh` resolves the port to `hw:N,D`,
+  checks it is a playback device and starts snapclient with `-s hw:N,D`.
+- If the DAC is missing, the instance does **not** start on any other
+  output. It waits 30 s, then systemd retries every 5 s, so it starts by
+  itself once the DAC appears.
+- If the DAC disappears while playing, snapclient is stopped and the port
+  is resolved again on the next start. This stops it from playing on
+  another DAC that took the same card number.
+- The instance card shows the saved port and its **last start**: the PCM
+  used (`hw:2,0 · 14:32`), or why it is not playing ("Missing DAC on USB
+  1.2 (waiting)").
+
+## Existing instances
+
+Instances created before this feature keep working exactly as before, by
+name, and show the badge "By name (may change after a reboot)". They are
+not switched automatically, because the name may already point at a
+different DAC than the one you set up.
+
+To switch one: **Edit** → **Switch to physical port** → choose the port →
+**Test tone** → tick the confirmation → **Save changes**. The instance
+keeps its host ID and instance number, so Snapserver still sees the same
+client (same group, same volume).
+
+## Test tone
+
+**Test tone** plays a 1 s, 700 Hz tone at a low level on the exact output
+the instance would use. While the instance is playing, its DAC is busy and
+the tone fails with "Device or resource busy"; stop the instance first.
+
+## Validating a multi-zone host (example: Dell Wyse 5070, 8 zones)
+
+Seven identical USB DACs and the built-in jack, Snapcast Manager and
+snapclient on the host.
+
+### 1. Each zone alone
+
+For each zone, one at a time:
+
+1. Stop all instances.
+2. Edit the zone, choose its port, **Test tone**, confirm you heard it in
+   the right room, save.
+3. Start only this instance and play real audio to its Snapserver group.
+4. Check the card shows `Last start: hw:N,D` and you hear it only in that
+   room.
+5. Note the port label (`USB 1.2`, …) next to the zone name. Label the
+   cables or ports.
+
+### 2. All zones together
+
+1. Start all eight instances.
+2. Play different audio (or the same stream with different volumes) to
+   each group and walk the rooms.
+3. On the host, check that every instance has a different PCM:
+
+   ```bash
+   cat /run/snapclient-manager/*/state | grep pcm=
+   ```
+
+### 3. After a reboot
+
+1. Reboot the host.
+2. Wait for all instances to show **Running**. A DAC that appears late
+   shows "Missing DAC … (waiting)" for a few seconds, then starts.
+3. Repeat the room walk from step 2. The PCM numbers may differ from
+   before the reboot; the rooms must not.
+
+### 4. Different plug order
+
+1. Shut the host down, unplug all USB DACs.
+2. Plug them back **into the same ports but in a different order**, boot.
+3. Repeat the room walk. Each zone must still play in its own room.
+
+### 5. A missing DAC
+
+1. Unplug one DAC while everything plays.
+2. Its zone stops within a few seconds and shows "Missing DAC on <port>
+   (waiting)"; the other seven keep playing.
+3. Plug it back into the same port. Its zone starts again by itself.
+
+Useful commands on the host:
+
+```bash
+ls -l /dev/snd/by-path/
+cat /proc/asound/cards
+journalctl -u 'snapclient-manager-*' -n 50 --no-pager
+```
