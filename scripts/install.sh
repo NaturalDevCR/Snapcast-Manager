@@ -823,7 +823,7 @@ print_fresh_intro() {
     echo -e "\nThis sets up Snapcast Manager on this system:"
     echo -e "  - ${BOLD}Snapcast Manager${NC}: the web dashboard and control server"
     echo -e "  - ${BOLD}Node.js${NC}: the runtime for the server, if missing"
-    echo -e "  - ${BOLD}System tools${NC}: curl, ffmpeg and build-essential, if missing"
+    echo -e "  - ${BOLD}System tools${NC}: curl, ffmpeg, alsa-utils and build-essential, if missing"
     echo -e "\nSnapserver and Snapclient are ${BOLD}not${NC} installed here. Add them later from the web interface."
 }
 
@@ -1343,6 +1343,9 @@ PREREQS=()
 if ! command -v curl >/dev/null 2>&1; then PREREQS+=("curl"); fi
 if ! command -v ffmpeg >/dev/null 2>&1; then PREREQS+=("ffmpeg"); fi
 if ! command -v lsb_release >/dev/null 2>&1; then PREREQS+=("lsb-release"); fi
+# aplay, amixer and alsactl: sound card list, test tone and mixer for
+# snapclient instances. The snapclient .deb does not depend on them.
+if ! command -v aplay >/dev/null 2>&1; then PREREQS+=("alsa-utils"); fi
 
 if [ ${#PREREQS[@]} -gt 0 ]; then
     ui_warn "Missing: ${PREREQS[*]}"
@@ -1350,7 +1353,7 @@ if [ ${#PREREQS[@]} -gt 0 ]; then
         run_quiet "Installing ${PREREQS[*]}" install_packages "${PREREQS[@]}"
     fi
 else
-    ui_ok "curl, ffmpeg and lsb-release found"
+    ui_ok "curl, ffmpeg, lsb-release and alsa-utils found"
 fi
 
 # Build tools, for native modules like better-sqlite3
