@@ -53,6 +53,26 @@ client (same group, same volume).
 the instance would use. While the instance is playing, its DAC is busy and
 the tone fails with "Device or resource busy"; stop the instance first.
 
+The tone uses `aplay` from `alsa-utils`. If it says "aplay not found",
+install `alsa-utils` (`install.sh` and installing or updating snapclient
+from the panel both do this).
+
+## A USB DAC is connected but not listed
+
+The list only shows DACs that have an ALSA card. Compare `lsusb` with
+`cat /proc/asound/cards`. The panel shows a notice under the list for
+these two cases:
+
+- **Nothing plugged into the jack.** Apple's USB-C to 3.5 mm adapter
+  (`05ac:110a`) only exposes its audio interfaces while a plug is in the
+  jack. Without one it is a HID device and has no card. Keep its cable
+  connected; if it comes out, the zone shows the DAC as missing until the
+  cable is back.
+- **`snd-usb-audio` is not loaded.** Some hosts (Proxmox) do not load it on
+  their own. `install.sh` loads it and adds
+  `/etc/modules-load.d/snapcast-manager.conf` so it loads at every boot. By
+  hand: `modprobe snd-usb-audio`.
+
 ## Validating a multi-zone host (example: Dell Wyse 5070, 8 zones)
 
 Seven identical USB DACs and the built-in jack, Snapcast Manager and

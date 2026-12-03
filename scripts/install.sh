@@ -104,6 +104,9 @@ DEFAULT_PORT=3000
 DEFAULT_MODE="both"
 # Unprivileged account for generated radio and snapclient units.
 SNAPAUDIO_USER="snapaudio"
+# Loads snd-usb-audio at boot. Some hosts (Proxmox) do not load it on
+# their own, so USB DACs never get an ALSA card.
+MODULES_LOAD_FILE="/etc/modules-load.d/snapcast-manager.conf"
 AUTO_CONFIRM=false
 # In an unpacked release until its installer finishes the second half.
 INCOMPLETE_MARKER=".update-incomplete"
@@ -672,6 +675,7 @@ uninstall_snapmanager() {
         # access to systemctl/apt-get/etc. granted to a 'snapmanager'
         # account that may later be reused for something else.
         $SUDO rm -f /etc/sudoers.d/snapcast-manager
+        $SUDO rm -f "$MODULES_LOAD_FILE"
         $SUDO systemctl daemon-reload
         ui_ok "Service stopped and removed"
 
@@ -1515,6 +1519,16 @@ if [ "$INSTALL_SERVICE" = true ]; then
         echo -e "${GREEN}[OK] User '$SNAPAUDIO_USER' created.${NC}"
     else
         echo -e "${GREEN}[OK] User '$SNAPAUDIO_USER' already exists.${NC}"
+    fi
+
+    # --- 6a-2. USB DAC driver, now and at every boot. Skipped on kernels
+    # that do not ship it. ---
+    if modinfo snd-usb-audio >/dev/null 2>&1; then
+        if [ ! -f "$MODULES_LOAD_FILE" ]; then
+            echo "snd-usb-audio" | $SUDO tee "$MODULES_LOAD_FILE" >/dev/null
+        fi
+        $SUDO modprobe snd-usb-audio 2>/dev/null || true
+        echo -e "${GREEN}[OK] USB audio driver (snd-usb-audio) loads at boot.${NC}"
     fi
 
     # --- 6b. Ownership. Only the recursive chown of the (potentially large,
