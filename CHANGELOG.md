@@ -8,6 +8,50 @@ each `release.yml` run (see .github/workflows/release.yml) -- do not hand
 edit entries below; amend the source commit message instead and
 regenerate.
 
+## [0.5.0] - 2026-12-03
+
+### 🚀 Features
+
+- *(snapclient)* Add launcher that resolves a physical ALSA port on every start
+- *(snapclient)* List physical ALSA ports and read launcher state
+- *(snapclient)* Bind instances to physical ALSA ports
+- *(snapclient)* Play a test tone on the resolved output
+- *(api)* Add physical output and test tone endpoints for snapclient instances
+- *(client)* Choose physical ports and test them by ear before saving
+- *(snapclient)* Read-only diagnostics of who holds each zone's PCM
+- *(client)* Show zone output diagnostics on the client dashboard
+- *(platform)* Add unit file parsing and protected directive check
+- *(migration)* Move generated units off root at startup
+- *(install)* Create snapaudio account for generated units
+
+### 🐛 Bug Fixes
+
+- *(exec)* Ignore stdin EPIPE when a child exits before reading its input
+- *(client)* Tie the tone confirmation to the port that was actually tested
+- *(client)* Refresh zone diagnostics after start, stop or restart
+- *(snapclient)* Do not glob-expand SNAPCLIENT_OPTS in the launcher
+- *(snapclient)* Clean stop for physical units, unique ports, stale last start, legacy name forms
+- *(snapclient)* Keep retrying when a DAC vanishes mid-resolve or snapclient exits 2, 3 or 143
+- *(snapclient)* Hide a last start recorded for another PCM on the same port
+- *(platform)* Parse unit lines the way systemd does
+- *(pipes)* Run radio units as snapaudio instead of root
+- *(pipes)* Stop raw editor changing who or what a radio unit runs
+- *(snapclient)* Run managed instances as snapaudio instead of root
+- *(pipes)* Make the radio FIFO group-writable before ffmpeg opens it
+
+### 📚 Documentation
+
+- Add physical output paths design
+- Add physical output paths implementation plan
+- *(plan)* Add read-only zone diagnostics task
+- Explain physical snapclient outputs and ship the launcher in releases
+- *(spec)* Keep the tone confirmation and host ID rules in the update section
+- Describe when a late or unplugged DAC shows as missing
+- Correct validation checklist, API examples and launcher ownership
+- Add minimal privilege design and phase 1 plan
+- *(security)* State that snapmanager is root-equivalent
+- *(security)* Remove remaining containment claims
+- *(spec)* The launcher runs as snapaudio once units leave root
 ## [0.4.5] - 2026-12-02
 
 ### 🐛 Bug Fixes
