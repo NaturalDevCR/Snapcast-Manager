@@ -392,6 +392,28 @@ test('createInstance() writes the env and service files via installPrivilegedFil
   }
 });
 
+test('snapclient instance units run as snapaudio', async () => {
+  const calls: Call[] = [];
+  const restore = stubAllPlatformCalls(calls);
+  try {
+    const instance = await snapclientInstanceService.createInstance({
+      name: uniqueName('unprivileged-client'),
+      host: '127.0.0.1',
+      port: 1704,
+      soundcard: 'hw:CARD=PCH,DEV=0',
+    });
+
+    const svcCall = calls.find(
+      c => c.kind === 'files.installPrivilegedFile'
+        && c.args[0] === `/etc/systemd/system/snapclient-manager-${instance.id}.service`,
+    );
+    assert.match(svcCall!.args[1], /^User=snapaudio$/m);
+    assert.match(svcCall!.args[1], /^Group=audio$/m);
+  } finally {
+    restore();
+  }
+});
+
 test('deleteInstance() removes both files via run("rm", argv) -- never a shell string', async () => {
   const instance = await createTestInstance();
   const calls: Call[] = [];
@@ -548,7 +570,7 @@ test('legacy instance: env file is exactly what it was before physical ports', (
   );
 });
 
-test('legacy instance: unit file is exactly what it was before physical ports', () => {
+test('legacy instance: unit file keeps its pre-physical-port layout, run as snapaudio', () => {
   assert.equal(
     buildServiceContent(legacyInstance),
     `[Unit]
@@ -558,6 +580,8 @@ Wants=network-online.target
 
 [Service]
 Type=simple
+User=snapaudio
+Group=audio
 EnvironmentFile=/etc/snapclient-manager/11111111-2222-3333-4444-555555555555.env
 ExecStart=/usr/bin/snapclient $SNAPCLIENT_OPTS
 Restart=on-failure
@@ -585,6 +609,8 @@ test('physical instance: unit runs the launcher with a preserved runtime directo
   assert.match(unit, /^Restart=on-failure$/m);
   assert.match(unit, /^SuccessExitStatus=143$/m);
   assert.match(unit, /^RestartPreventExitStatus=2 3$/m);
+  assert.match(unit, /^User=snapaudio$/m);
+  assert.match(unit, /^Group=audio$/m);
   assert.doesNotMatch(unit, /\/usr\/bin\/snapclient/);
 });
 
@@ -1042,6 +1068,91 @@ test('diagnoseZones(): reports the resolved PCM and the unit state of each insta
     assert.equal(z.pcm, 'hw:1,0');
     assert.equal(z.serviceState, 'inactive');
     assert.equal(z.state, 'stopped');
+  } finally {
+    if (id) await service.deleteInstance(id);
+    restore();
+    alsa.cleanup();
+  }
+});
+
+function legacyClientUnit(instance) {
+  return buildServiceContent(instance).replace(/^User=.*\n/m, '').replace(/^Group=.*\n/m, '');
+}
+
+function clientUnitPath(id: string) {
+  return `/etc/systemd/system/snapclient-manager-${id}.service`;
+}
+
+test('migrateUnitsToUnprivileged() regenerates a generated unit that has no User=', async () => {
+  const instance = await createTestInstance();
+  const calls: Call[] = [];
+  const restore = stubAllPlatformCalls(calls);
+  const restoreRead = stubModuleFn(filesModule, 'readTextFile', async (p: string) => {
+    if (p === clientUnitPath(instance.id)) return legacyClientUnit(instance);
+    throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+  });
+  try {
+    await snapclientInstanceService.migrateUnitsToUnprivileged();
+    const svcCall = calls.find(
+      c => c.kind === 'files.installPrivilegedFile' && c.args[0] === clientUnitPath(instance.id),
+    );
+    assert.match(svcCall!.args[1], /^User=snapaudio$/m);
+    const restarts = calls.filter(
+      c => c.kind === 'systemd.control' && c.args[0] === `snapclient-manager-${instance.id}.service` && c.args[1] === 'restart',
+    );
+    assert.equal(restarts.length, instance.enabled ? 1 : 0);
+  } finally {
+    restoreRead();
+    restore();
+  }
+});
+
+test('migrateUnitsToUnprivileged() leaves a custom ExecStart unchanged', async () => {
+  const instance = await createTestInstance();
+  const calls: Call[] = [];
+  const restore = stubAllPlatformCalls(calls);
+  const restoreRead = stubModuleFn(filesModule, 'readTextFile', async (p: string) => {
+    if (p === clientUnitPath(instance.id)) {
+      return legacyClientUnit(instance).replace(/^ExecStart=.*$/m, 'ExecStart=/opt/custom/run');
+    }
+    throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+  });
+  try {
+    await snapclientInstanceService.migrateUnitsToUnprivileged();
+    assert.equal(calls.filter(c => c.kind === 'files.installPrivilegedFile').length, 0);
+  } finally {
+    restoreRead();
+    restore();
+  }
+});
+
+test('migrateUnitsToUnprivileged() regenerates a physical-port unit and keeps the launcher', async () => {
+  const alsa = twoDacs();
+  const { service } = makeService(alsa);
+  const calls: Call[] = [];
+  const restore = stubAllPlatformCalls(calls);
+  let id = '';
+  try {
+    const inst = await service.createInstance({
+      name: uniqueName('phys-migrate'), host: '127.0.0.1', port: 1704, outputPath: PORT_A, outputDev: 0, confirmedTone: true,
+    });
+    id = inst.id;
+    const rootUnit = buildServiceContent(inst).replace(/^User=.*\n/m, '').replace(/^Group=.*\n/m, '');
+    const restoreRead = stubModuleFn(filesModule, 'readTextFile', async (p: string) => {
+      if (p === clientUnitPath(id)) return rootUnit;
+      throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+    });
+    try {
+      calls.length = 0;
+      await service.migrateUnitsToUnprivileged();
+      const svc = calls.find(c => c.kind === 'files.installPrivilegedFile' && c.args[0] === clientUnitPath(id));
+      assert.match(svc!.args[1], /^User=snapaudio$/m);
+      assert.match(svc!.args[1], new RegExp(`^ExecStart=${LAUNCHER_PATH.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm'));
+      const env = calls.find(c => c.kind === 'files.installPrivilegedFile' && c.args[0].endsWith(`${id}.env`));
+      assert.match(env!.args[1], /SNAPCLIENT_OUTPUT_PATH="pci-0000:00:14.0-usb-0:1.2:1.0"/);
+    } finally {
+      restoreRead();
+    }
   } finally {
     if (id) await service.deleteInstance(id);
     restore();

@@ -6,13 +6,16 @@
 # this grants, edit THIS source file in the repo and re-run the installer.
 #
 # Grants the dedicated, unprivileged `snapmanager` system user passwordless
-# (NOPASSWD) root access to EXACTLY the commands this application issues as
+# (NOPASSWD) root access to the commands this application issues as
 # root, cross-referenced against every `run('sudo', ...)` /
 # `installPrivilegedFile()` / `platform/systemd.ts` / `platform/apt.ts` call
 # site in server/src as of Task 16 -- see SECURITY.md's "Privilege model"
 # section and .superpowers/sdd/task-16-report.md for the full reasoning,
 # especially why the package-management line below is intentionally broad
 # rather than narrowly wildcarded.
+#
+# These grants record what the app uses. They are not a containment boundary:
+# see SECURITY.md's "Root equivalence".
 #
 # Validate any manual edit BEFORE it can take effect:
 #   visudo -c -f /etc/sudoers.d/snapcast-manager
@@ -86,12 +89,9 @@ snapmanager ALL=(root) NOPASSWD: /usr/bin/journalctl -u * -n * --no-pager
 # distinguish "a real package name / a .deb this app itself downloaded"
 # from "a path to an attacker-planted local .deb" or "an attacker-chosen
 # package name". Narrowing this further would be security theater, not
-# real containment. This file's actual, honest security property is: it
-# prevents a compromised snapmanager process from acting as root via
-# anything OUTSIDE this specific toolset (no shell, no arbitrary binary) --
-# it does NOT prevent a compromised snapmanager process from eventually
-# reaching root through the package-management tools it is deliberately
-# granted here, if it can also control what those tools are pointed at.
+# real containment. This file does NOT contain a compromised snapmanager
+# process: several grants below, including cp, chmod, apt-get, dpkg, make and
+# tar, each reach root on their own. See SECURITY.md's "Root equivalence".
 #
 # /usr/sbin/usermod: server/src/services/system.ts's executeDebUpdate()
 # runs `usermod -d /var/lib/snapserver snapserver` after a clean snapserver
@@ -105,9 +105,8 @@ snapmanager ALL=(root) NOPASSWD: /usr/bin/journalctl -u * -n * --no-pager
 #
 # Fix-pass note (Critical #1, post-Task-16 review): `/usr/bin/find` was
 # REMOVED from this grant. `sudo find <dir> -exec /bin/sh -p \; -quit` (or
-# `-execdir`) is a well-known GTFOBins root-shell primitive, and it directly
-# contradicted this file's own "no shell, no arbitrary binary execution"
-# property above. It was also unused: the only `find` call in the codebase
+# `-execdir`) is a well-known GTFOBins root-shell primitive, and nothing in
+# the app needed it. The only `find` call in the codebase
 # (server/src/services/system.ts's findSnapCtrlIndex()) runs via plain
 # `run('find', args)` -- never through `runPrivileged()`/`sudo` -- against a
 # self-owned extraction directory. Confirmed via a full grep pass of every

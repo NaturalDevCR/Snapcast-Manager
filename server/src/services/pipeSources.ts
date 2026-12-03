@@ -15,6 +15,13 @@ import {
   assertValidUnitName,
 } from '../platform/systemd';
 import { installPrivilegedFile, readTextFile } from '../platform/files';
+import {
+  assertProtectedDirectivesUnchanged,
+  directiveValues,
+  unprivilegedUserExists,
+  UNPRIVILEGED_GROUP,
+  UNPRIVILEGED_USER,
+} from '../platform/unitFile';
 
 export type PipeSourceType = 'radio' | 'mpd';
 
@@ -243,16 +250,18 @@ function buildSourceUri(pipe: PipeSource): string {
 
 // ---- radio: systemd service file ----
 /**
- * The generated unit has no `User=` directive, so systemd runs it (and
- * every `ExecStartPre=`/`ExecStart=` line in it) as root regardless of
- * what user the Node/Express manager process itself runs as. That's what
- * makes it safe for `ExecStartPre` below to `mkdir`/`chgrp` under `/run` --
- * a directory a non-root manager process typically cannot write to
- * directly -- and to `chgrp audio` the FIFO: both run with root's
- * privileges every time this unit starts, independent of Task 12's
- * (not-yet-built) manager privilege model.
+ * `ffmpeg` parses remote, untrusted streams, so the unit runs as an
+ * unprivileged account. Only `ExecStartPre` keeps root through systemd's `+`
+ * prefix: a radio unit can start before `snapmanager.service` recreates
+ * `/run/snapcast-manager` after a reboot. That line is generated from the
+ * slugged pipe name and never contains user-supplied text.
+ *
+ * The FIFO stays group `audio`, mode 660, so `snapaudio` writes it and
+ * snapserver reads it. The chmod covers a FIFO snapserver created first
+ * (`mode=create` makes it 0644), which a root ffmpeg could write but
+ * `snapaudio` cannot.
  */
-function buildRadioServiceContent(pipe: PipeSource): string {
+export function buildRadioServiceContent(pipe: PipeSource): string {
   // The URL is embedded in a shell ExecStart line run as root by systemd.
   // Routes validate it, but never trust stored data blindly (defense in depth).
   if (/["'`$\\;\n\r\s]/.test(pipe.url)) {
@@ -275,9 +284,11 @@ StartLimitBurst=10
 
 [Service]
 Type=simple
+User=${UNPRIVILEGED_USER}
+Group=${UNPRIVILEGED_GROUP}
 Restart=always
 RestartSec=5
-ExecStartPre=/bin/bash -c 'mkdir -p -m 0770 ${RUNTIME_DIR} && chgrp audio ${RUNTIME_DIR} 2>/dev/null || true; test -p ${fifo} || mkfifo -m 660 ${fifo}; chgrp audio ${fifo} 2>/dev/null || true'
+ExecStartPre=+/bin/bash -c 'mkdir -p -m 0770 ${RUNTIME_DIR} && chgrp audio ${RUNTIME_DIR} 2>/dev/null || true; test -p ${fifo} || mkfifo -m 660 ${fifo}; chgrp audio ${fifo} 2>/dev/null || true; chmod 660 ${fifo} 2>/dev/null || true'
 ExecStart=/bin/bash -o pipefail -c '/usr/bin/ffmpeg -hide_banner ${flags} -i "${pipe.url}" -f s16le -ar 48000 -ac 2 - | cat > ${fifo}'
 StandardOutput=null
 StandardError=journal
@@ -304,9 +315,8 @@ const ALLOWED_RADIO_UNIT_SECTIONS = new Set(['Unit', 'Service', 'Install']);
 
 /**
  * Rejects any top-level `[SectionName]` header other than `[Unit]`,
- * `[Service]`, or `[Install]`. Deliberately does NOT inspect the
- * directives/keys inside allowed sections -- a full directive allowlist
- * would defeat this endpoint's purpose as a power-user raw-config override.
+ * `[Service]`, or `[Install]`. Directive values are checked separately by
+ * `assertProtectedDirectivesUnchanged()`.
  * Runs BEFORE `verifyRadioServiceContent()` in `setConfigContent()` below:
  * a cheap, synchronous structural check is a reasonable thing to reject on
  * before paying for a `systemd-analyze` spawn, though nothing here depends
@@ -432,36 +442,9 @@ async function findMpdConf(): Promise<string | null> {
 }
 
 /**
- * Task 7, MPD-directory Option (b): best-effort creation of `RUNTIME_DIR`
- * (mode 0770, group `audio`), called from `writeMpdOutput()` below --
- * always BEFORE that function's `mpd.conf` write and every caller's
- * subsequent `systemctl restart mpd` -- so the directory exists by the
- * time MPD (re)starts and creates its own FIFO inside it. MPD's `fifo`
- * audio-output type creates the FIFO itself internally (there is no
- * `ExecStartPre` hook for it, unlike the radio path above); it can only do
- * that if the *directory* already exists and is writable by the `mpd`
- * user/group (typically `mpd:audio` on Debian) by the time it tries.
- *
- * This runs in the Node process rather than depending on Snapcast
- * Manager's OWN systemd unit gaining a `RuntimeDirectory=` directive
- * (Option (a)) -- see the Task 7 report for the full comparison. Short
- * version: Option (a) only helps if the manager is (1) run via systemd at
- * all and (2) reliably started before mpd on every single boot, neither
- * of which this codebase's current (pre-Task-12) privilege/deployment
- * model guarantees; this function runs every time an mpd-type pipe source
- * is written, regardless of how or whether the manager itself is
- * supervised.
- *
- * `mkdir`/`chgrp` go through `platform/exec.ts`'s `run()`, sudo-prefixed
- * exactly like every other privileged write in this file (see
- * `installPrivilegedFile()`) -- this works whether or not the Node process
- * itself happens to run as root. Both commands are best-effort and never
- * throw: a real `mkdir` permission failure here just means MPD's own
- * internal `mkfifo` will also fail later (an MPD-side problem this
- * function has no way to fix either way), and `chgrp audio` failing (no
- * `audio` group on this system, or insufficient privilege) is tolerated
- * the same way the radio unit's `ExecStartPre` tolerates it
- * (`2>/dev/null || true`).
+ * Best-effort `mkdir` for the MPD path. Group ownership comes from
+ * `RuntimeDirectory=` in `snapmanager.service`, so no `chgrp` is needed here.
+ * A real failure surfaces later as MPD's own `mkfifo` error.
  */
 async function ensureRuntimeDir(): Promise<void> {
   const sudo = needsSudo();
@@ -473,16 +456,6 @@ async function ensureRuntimeDir(): Promise<void> {
     }
   } catch (err) {
     log.warn({ err }, `Could not create ${RUNTIME_DIR}`);
-  }
-  try {
-    if (sudo) {
-      await run('sudo', ['chgrp', 'audio', RUNTIME_DIR]);
-    } else {
-      await run('chgrp', ['audio', RUNTIME_DIR]);
-    }
-  } catch {
-    // 'audio' group may not exist on this system, or we lack privilege to
-    // change it -- tolerate, same as the radio unit's ExecStartPre does.
   }
 }
 
@@ -637,6 +610,45 @@ export class PipeSourceService {
     } catch (err) {
       log.error({ err }, 'Slug-collision scan failed unexpectedly');
     }
+  }
+
+  /**
+   * Moves radio units this app generated off root. Runs at every startup and
+   * is idempotent. Custom units are logged and left alone, so an admin's edits
+   * are never replaced without being asked. Never throws.
+   */
+  async migrateRadioUnitsToUnprivileged(): Promise<void> {
+    const pipes = this.list().filter(pipe => pipe.type === 'radio');
+    if (pipes.length === 0) return;
+    if (!(await unprivilegedUserExists())) {
+      log.warn('User snapaudio does not exist; radio units keep running as root until install.sh is re-run');
+      return;
+    }
+    for (const pipe of pipes) {
+      try {
+        await this.migrateOneRadioUnit(pipe);
+      } catch (err) {
+        log.error({ err }, `Could not move radio unit for "${pipe.name}" off root`);
+      }
+    }
+  }
+
+  private async migrateOneRadioUnit(pipe: PipeSource): Promise<void> {
+    let onDisk: string;
+    try {
+      onDisk = await readTextFile(getServiceFilePath(pipe.name));
+    } catch {
+      return;
+    }
+    if (directiveValues(onDisk, 'User').length > 0) return;
+
+    const current = JSON.stringify(directiveValues(onDisk, 'ExecStart'));
+    const generated = JSON.stringify(directiveValues(buildRadioServiceContent(pipe), 'ExecStart'));
+    if (current !== generated) {
+      log.warn(`Radio unit for "${pipe.name}" has a custom ExecStart and still runs as root. Set User= manually.`);
+      return;
+    }
+    await this.regenerateService(pipe.id);
   }
 
   async create(data: Omit<PipeSource, 'id' | 'createdAt'>): Promise<PipeSource> {
@@ -1188,6 +1200,15 @@ export class PipeSourceService {
     }
   }
 
+  /** The on-disk unit, so custom units stay editable, or the generated one when there is no file. */
+  private async radioUnitBaseline(pipe: PipeSource): Promise<string> {
+    try {
+      return (await this.getConfigContent(pipe.id)).content;
+    } catch {
+      return buildRadioServiceContent(pipe);
+    }
+  }
+
   /**
    * Task 14: hardened raw-config editor for `PUT /:id/config`. This is an
    * intentional power-user override -- the admin can already view and fully
@@ -1197,13 +1218,14 @@ export class PipeSourceService {
    * back), not an authorization boundary.
    *
    * Order of operations for the `radio` branch: (1) cheap, synchronous
-   * section-structure check -- `assertAllowedRadioUnitSections()` -- runs
-   * first since there's no reason to pay for a `systemd-analyze` spawn on
-   * content that's structurally rejected already; (2) `systemd-analyze
-   * verify` on a temp file -- `verifyRadioServiceContent()`; (3) only once
-   * both pass does this back up the CURRENT on-disk content (best-effort --
-   * see `backupCurrentConfig()`) and then actually install the new content.
-   * A rejection at (1) or (2) throws before anything on disk changes and
+   * section-structure check -- `assertAllowedRadioUnitSections()`; (2)
+   * protected directive check -- `assertProtectedDirectivesUnchanged()`
+   * against the on-disk unit (or the generated one when there is no file);
+   * (3) `systemd-analyze verify` on a temp file --
+   * `verifyRadioServiceContent()`; (4) only once all pass does this back up
+   * the CURRENT on-disk content (best-effort -- see
+   * `backupCurrentConfig()`) and then actually install the new content.
+   * A rejection at (1), (2) or (3) throws before anything on disk changes and
    * before any systemd call is made. `mpd`-type pipes have no unit-file
    * syntax to verify (their content is an `audio_output {}` block inside
    * `mpd.conf`) -- they skip straight to the backup step.
@@ -1214,6 +1236,7 @@ export class PipeSourceService {
 
     if (pipe.type === 'radio') {
       assertAllowedRadioUnitSections(content);
+      assertProtectedDirectivesUnchanged(content, await this.radioUnitBaseline(pipe));
       await verifyRadioServiceContent(content);
     }
 

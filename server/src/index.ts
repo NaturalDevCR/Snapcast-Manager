@@ -17,6 +17,7 @@ import eventsRouter from './routes/events';
 import healthRouter from './routes/health';
 import diagnosticsRouter from './routes/diagnostics';
 import { pipeSourceService } from './services/pipeSources';
+import { snapclientInstanceService } from './services/snapclientInstances';
 import { snapcastLive } from './services/snapcastLive';
 import { errorHandler } from './middleware/errorHandler';
 import { trackEndpointErrors } from './services/metrics';
@@ -182,6 +183,16 @@ async function start(): Promise<void> {
     await pipeSourceService.scanForSlugCollisions();
   } catch (err) {
     log.error({ err }, '[startup] Pipe-source slug-collision scan failed unexpectedly');
+  }
+
+  // Moves generated units off root. Runs after migrateFifoPaths() so a unit is
+  // compared in its current form. Both calls already catch per-unit failures;
+  // this try/catch keeps a bug here from stopping startup.
+  try {
+    await pipeSourceService.migrateRadioUnitsToUnprivileged();
+    await snapclientInstanceService.migrateUnitsToUnprivileged();
+  } catch (err) {
+    log.error({ err }, '[startup] Moving generated units off root failed unexpectedly');
   }
 
   // Task 25: connect eagerly at startup rather than lazily on first request,

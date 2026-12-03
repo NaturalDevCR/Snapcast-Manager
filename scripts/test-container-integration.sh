@@ -325,6 +325,14 @@ step_3_create_pipe_source() {
   assert_file_contains "$PIPE1_UNIT" "$PIPE1_URL" "Step 3 unit file"
   ok "systemd unit exists and references the right FIFO/URL: $(basename "$PIPE1_UNIT")"
 
+  # The unit runs as the unprivileged account, and systemd itself agrees.
+  id -u snapaudio >/dev/null 2>&1 || fail "Step 3: system user snapaudio does not exist"
+  assert_file_contains "$PIPE1_UNIT" "User=snapaudio" "Step 3 unit file"
+  local unit_user
+  unit_user="$(systemctl show -p User --value "$(basename "$PIPE1_UNIT")")"
+  [ "$unit_user" = "snapaudio" ] || fail "Step 3: systemd reports User='$unit_user', expected snapaudio"
+  ok "radio unit runs as snapaudio"
+
   # 3) snapserver.conf (the real master config file) was actually updated.
   assert_file_contains /etc/snapserver.conf "$PIPE1_FIFO" "Step 3 snapserver.conf"
   assert_file_contains /etc/snapserver.conf "pipe://" "Step 3 snapserver.conf"

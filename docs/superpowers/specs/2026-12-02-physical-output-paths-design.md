@@ -106,7 +106,7 @@ The launcher path comes from the running server's own location (as
 
 ## Launcher: `server/scripts/snapclient-launch.sh`
 
-POSIX `sh` (Debian runs it with dash). It ships in the install tree, which `install.sh` chowns to the snapmanager user like the other server scripts; the root systemd units run it.
+POSIX `sh` (Debian runs it with dash). It ships in the install tree, which `install.sh` chowns to the snapmanager user like the other server scripts; the generated systemd units run it as `snapaudio` (group `audio`), which can read `/dev/snd/by-path` and `/proc/asound` and open `hw:N,D`.
 
 **Inputs:** `SNAPCLIENT_OUTPUT_PATH`, `SNAPCLIENT_OUTPUT_DEV`,
 `SNAPCLIENT_OPTS`. For tests only: `SNAPCLIENT_LAUNCH_ROOT` (prefix for
