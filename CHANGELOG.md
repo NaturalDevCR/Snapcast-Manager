@@ -8,6 +8,17 @@ each `release.yml` run (see .github/workflows/release.yml) -- do not hand
 edit entries below; amend the source commit message instead and
 regenerate.
 
+## [0.7.0] - 2026-12-03
+
+### 🚀 Features
+
+- *(snapclient)* Per-instance notes and mono/balanced output modes
+- *(client)* Output mode and notes in the instance form and card
+- *(client)* List mixer cards vertically under the zone that uses them
+
+### 🐛 Bug Fixes
+
+- *(client)* Keep one card's mixer values out of another card's tab
 ## [0.6.0] - 2026-12-03
 
 ### 🚀 Features
