@@ -109,5 +109,16 @@
   "diagDuplicateClient": "Mismo host ID {hostId} e instancia {instance} en {server} que: {others}",
   "diagNoZones": "Todavía no hay zonas.",
   "diagLoadFailed": "No se pudo leer el diagnóstico: {error}",
-  "openMixer": "Abrir mezclador"
+  "openMixer": "Abrir mezclador",
+  "outputMode": "Modo de salida",
+  "outputModeStereo": "Estéreo",
+  "outputModeStereoHint": "Izquierdo y derecho tal cual. Úsalo salvo que el cable o la entrada del amplificador pidan otro modo.",
+  "outputModeMono": "Mono",
+  "outputModeMonoHint": "L+R en los dos canales. Para un cable que lleva un solo canal, como 3.5 mm a plug 1/4\" de una rayita.",
+  "outputModeBalanced": "Balanceada",
+  "outputModeBalancedHint": "Mono en el izquierdo y la misma señal invertida en el derecho. Solo con cable TRS (dos rayitas) o XLR a una entrada balanceada; con otros cables puede sonar delgado o no sonar.",
+  "notes": "Notas",
+  "notesPlaceholder": "p. ej. Entrada 1 del MZ-140Q, cable 3.5 mm a 1/4\" mono",
+  "notesCount": "{count}/{max}",
+  "notesOptional": "opcional"
 }

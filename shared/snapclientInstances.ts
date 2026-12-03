@@ -7,6 +7,14 @@
 // header comment for why this is a separate copy rather than importing the
 // service's.
 
+/**
+ * How an instance feeds its DAC. `stereo`: unchanged. `mono`: L+R on both
+ * channels, for a cable that only carries one of them (3.5 mm to a mono
+ * 1/4" plug). `balanced`: mono on the left and the same signal inverted on
+ * the right, for a TRS/XLR cable into a balanced input.
+ */
+export type OutputMode = 'stereo' | 'mono' | 'balanced';
+
 export type LaunchStatus = 'running' | 'exited' | 'missing' | 'invalid' | 'not-playback' | 'lost';
 
 /** What server/scripts/snapclient-launch.sh wrote on the instance's last start. */
@@ -38,6 +46,9 @@ export interface SnapclientInstance {
   lastStart: LastStart | null;
   /** Card to pass to the ALSA mixer endpoints, or null when the DAC is missing. */
   mixerCard: string | null;
+  /** Free text about the zone (cabling, amplifier input). */
+  notes: string;
+  outputMode: OutputMode;
 }
 
 /** As returned by GET /api/snapclient-instances/outputs. */
@@ -97,12 +108,16 @@ export interface CreateSnapclientInstanceInput {
   outputDev?: number;
   /** Must be true to save a new or changed physical port. */
   confirmedTone?: boolean;
+  notes?: string;
+  outputMode?: OutputMode;
 }
 
 /** Request body for POST /api/snapclient-instances/outputs/tone. */
 export interface TestOutputToneInput {
   outputPath: string;
   outputDev: number;
+  /** Plays the tone the way the instance would; defaults to stereo. */
+  outputMode?: OutputMode;
 }
 
 /** Response of the tone endpoints. */

@@ -291,6 +291,23 @@ export const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 9,
+    name: 'snapclient_instances.notes/output_mode',
+    isApplied: db =>
+      columnExists(db, 'snapclient_instances', 'notes') && columnExists(db, 'snapclient_instances', 'output_mode'),
+    // notes: free text the user keeps about the zone (cabling, amp input).
+    // output_mode: 'stereo' (as before), 'mono' or 'balanced'; see
+    // services/snapclientOutputs.ts's ALSA_CONF. Existing rows stay stereo.
+    up: db => {
+      if (!columnExists(db, 'snapclient_instances', 'notes')) {
+        db.exec("ALTER TABLE snapclient_instances ADD COLUMN notes TEXT NOT NULL DEFAULT ''");
+      }
+      if (!columnExists(db, 'snapclient_instances', 'output_mode')) {
+        db.exec("ALTER TABLE snapclient_instances ADD COLUMN output_mode TEXT NOT NULL DEFAULT 'stereo'");
+      }
+    },
+  },
 ];
 
 /**

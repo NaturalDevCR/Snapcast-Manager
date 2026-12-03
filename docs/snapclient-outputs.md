@@ -57,6 +57,35 @@ The tone uses `aplay` from `alsa-utils`. If it says "aplay not found",
 install `alsa-utils` (`install.sh` and installing or updating snapclient
 from the panel both do this).
 
+## Output mode
+
+Each instance has an **Output mode**, chosen when you create or edit it:
+
+- **Stereo** (default): left and right as they are.
+- **Mono**: L+R on both channels. Use it when the cable carries only one
+  channel, for example 3.5 mm to a mono 1/4" plug (one ring) into an
+  amplifier input. With stereo, whatever is only on the right channel is
+  lost.
+- **Balanced**: L+R on the left and the same signal inverted on the right.
+  Use it only with a TRS (two rings) or XLR cable into a balanced input:
+  the input takes the difference of the two, so it gets the full mix at
+  twice the level and rejects noise picked up by the cable. With other
+  cables it can sound thin, and into an input that adds L and R it is
+  silent.
+
+The test tone plays in the chosen mode. Mono and balanced use ALSA PCMs
+that Snapcast Manager writes to
+`/etc/alsa/conf.d/60-snapcast-manager.conf` (`snapmgr_mono` and
+`snapmgr_balanced`, opened as `snapmgr_<mode>:CARD=<n>,DEV=<d>`). The
+launcher still resolves the physical port on every start; the "Last start"
+line and Output diagnostics keep showing `hw:N,D`.
+
+To check a balanced or mono output by hand on the host:
+
+```bash
+speaker-test -D snapmgr_balanced:CARD=2,DEV=0 -c 2 -t sine -l 1
+```
+
 ## The tone or the music is silent
 
 If the tone and the music only make a faint click, an ALSA control of the

@@ -169,6 +169,46 @@ test('passes SNAPCLIENT_OPTS through and adds -s with the resolved PCM', async (
   }
 });
 
+test('mono and balanced modes play through snapmgr_<mode> on the resolved card; state keeps hw:N,D', async () => {
+  for (const mode of ['mono', 'balanced']) {
+    const s = sandbox();
+    try {
+      s.alsa.addCard({ number: 4, ...APPLE }).link(USB, 4);
+      const run = start(s, { SNAPCLIENT_OUTPUT_PATH: USB, SNAPCLIENT_OUTPUT_DEV: '0', SNAPCLIENT_OUTPUT_MODE: mode });
+      await waitFor(() => existsSync(s.argsFile));
+      assert.equal(
+        readFileSync(s.argsFile, 'utf8').trim(),
+        `-h 127.0.0.1 -p 1704 --hostID zone1 --instance 1 -s snapmgr_${mode}:CARD=4,DEV=0`,
+      );
+      assert.equal(state(s).pcm, 'hw:4,0');
+      run.child.kill('SIGTERM');
+      await run.done;
+    } finally {
+      cleanup(s);
+    }
+  }
+});
+
+test('stereo mode is the same as no mode; an unknown mode exits 2 before snapclient runs', async () => {
+  const s = sandbox();
+  try {
+    s.alsa.addCard({ number: 4, ...APPLE }).link(USB, 4);
+    const run = start(s, { SNAPCLIENT_OUTPUT_PATH: USB, SNAPCLIENT_OUTPUT_DEV: '0', SNAPCLIENT_OUTPUT_MODE: 'stereo' });
+    await waitFor(() => existsSync(s.argsFile));
+    assert.match(readFileSync(s.argsFile, 'utf8'), / -s hw:4,0$/m);
+    run.child.kill('SIGTERM');
+    await run.done;
+    rmSync(s.argsFile);
+
+    const bad = await start(s, { SNAPCLIENT_OUTPUT_PATH: USB, SNAPCLIENT_OUTPUT_DEV: '0', SNAPCLIENT_OUTPUT_MODE: 'surround; rm -rf /' }).done;
+    assert.equal(bad.code, 2);
+    assert.match(bad.stderr, /invalid output mode/);
+    assert.equal(existsSync(s.argsFile), false);
+  } finally {
+    cleanup(s);
+  }
+});
+
 test('capture-only PCM: exit 4, state not-playback', async () => {
   const s = sandbox();
   try {

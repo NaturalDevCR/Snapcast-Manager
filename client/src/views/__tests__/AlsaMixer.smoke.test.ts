@@ -35,10 +35,17 @@ function response(body: unknown, status = 200): Response {
   } as unknown as Response;
 }
 
+// Spa plays on card 1 (physical port, reported by number); nothing uses PCH.
+const instances = [
+  { id: 'i1', name: 'Spa', mixerCard: '1', notes: 'MZ-140Q input 1', outputMode: 'stereo' },
+  { id: 'i2', name: 'Patio', mixerCard: null, notes: '', outputMode: 'stereo' },
+];
+
 function stubApi(opts: { controlsStatus?: number } = {}) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.endsWith('/alsa-mixer/cards')) return response({ cards });
+    if (url.endsWith('/snapclient-instances')) return response({ instances });
     const m = /\/alsa-mixer\/cards\/([^/]+)\/controls$/.exec(url);
     if (m && init?.method === 'PUT') {
       const change = JSON.parse(String(init.body));
@@ -110,5 +117,31 @@ describe('AlsaMixer view', () => {
     expect(box.exists()).toBe(true);
     expect(box.text()).toContain('amixer not found');
     expect(box.text()).toContain('alsa-utils');
+  });
+
+  it('names each card after the instances that play on it, with their notes', async () => {
+    stubApi();
+    const wrapper = await mountSmokeTest(AlsaMixer, '/client/mixer?card=A');
+
+    const tab = wrapper.find('[data-test="card-tab-A"]');
+    expect(tab.text()).toContain('Spa');
+    expect(tab.text()).toContain('MZ-140Q input 1');
+    expect(tab.text()).toContain('USB 1.2 · A');
+    expect(wrapper.find('[data-test="card-tab-PCH"]').text()).toContain('No instance');
+    expect(wrapper.find('[data-test="card-summary"]').text()).toContain('Used by Spa');
+
+    const options = wrapper.findAll('[data-test="card-select"] option').map(o => o.text());
+    expect(options).toEqual(['No instance — PCI 00:0e.0 · PCH', 'Spa — USB 1.2 · A']);
+  });
+
+  it('the dropdown for small screens switches the card', async () => {
+    const fetchMock = stubApi();
+    const wrapper = await mountSmokeTest(AlsaMixer, '/client/mixer?card=A');
+    await wrapper.find('[data-test="card-select"]').setValue('PCH');
+    await flushPromises();
+
+    expect(wrapper.find('[data-test="card-tab-PCH"]').attributes('aria-selected')).toBe('true');
+    expect(wrapper.find('[data-test="mixer-control-Master-0"]').exists()).toBe(true);
+    expect(fetchMock.mock.calls.map(([u]) => String(u))).toContain('/api/alsa-mixer/cards/PCH/controls');
   });
 });

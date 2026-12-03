@@ -22,6 +22,7 @@
 // defense in depth, matching the pattern established in Tasks 6-7.
 
 import { randomUUID } from 'crypto';
+import * as path from 'path';
 import db from '../database';
 import { logger } from '../logger';
 import { directiveValues, unprivilegedUserExists, UNPRIVILEGED_GROUP, UNPRIVILEGED_USER } from '../platform/unitFile';
@@ -35,20 +36,25 @@ import {
 } from '../platform/systemd';
 import { installPrivilegedFile, readTextFile } from '../platform/files';
 import {
+  ALSA_CONF,
+  ALSA_CONF_PATH,
   buildToneSamples,
   canonicalOutputPath,
   cardNumberForId,
   cardNumberForPath,
   isAudioOutputDevice,
+  isOutputMode,
   isValidOutputPath,
   LAUNCH_STATE_DIR,
   LAUNCHER_PATH,
   listPhysicalOutputs,
   listSilentUsbAudio,
+  pcmForMode,
   portLabel,
   readLaunchState,
   TONE,
   type LastStart,
+  type OutputMode,
   type PhysicalOutput,
 } from './snapclientOutputs';
 import { diagnoseZones as buildDiagnosis, HW_NAME, type ZoneDiagnosis } from './snapclientDiagnostics';
@@ -67,8 +73,13 @@ export interface SnapclientInstance {
   enabled: boolean;
   outputPath: string | null;
   outputDev: number | null;
+  notes: string;
+  outputMode: OutputMode;
   status?: string;
 }
+
+/** Longest note accepted for an instance. */
+export const NOTES_MAX_LENGTH = 500;
 
 export interface SnapclientInstanceView extends SnapclientInstance {
   status: string;
@@ -86,6 +97,8 @@ export interface InstanceInput {
   outputPath?: string;
   outputDev?: number;
   confirmedTone?: boolean;
+  notes?: string;
+  outputMode?: OutputMode;
 }
 
 export interface PhysicalOutputView extends PhysicalOutput {
@@ -131,7 +144,32 @@ function rowToInstance(r: any): StoredInstance {
     enabled: r.enabled === 1,
     outputPath: r.output_path ?? null,
     outputDev: r.output_dev ?? null,
+    notes: r.notes ?? '',
+    outputMode: isOutputMode(r.output_mode) ? r.output_mode : 'stereo',
   };
+}
+
+/**
+ * Notes and output mode for a create (row = null) or update. Validated
+ * here because PUT /:id has no schema. A legacy instance can only use mono
+ * or balanced when its saved name is a plain card/device (hw:CARD=A,DEV=0).
+ */
+function chooseExtras(
+  data: Partial<InstanceInput>,
+  row: StoredInstance | null,
+  soundcard: string,
+  physical: boolean,
+): { notes: string; outputMode: OutputMode } {
+  const notes = data.notes ?? row?.notes ?? '';
+  if (typeof notes !== 'string' || notes.length > NOTES_MAX_LENGTH) {
+    throw new OutputSelectionError(`Notes must be text of at most ${NOTES_MAX_LENGTH} characters.`);
+  }
+  const outputMode = data.outputMode ?? row?.outputMode ?? 'stereo';
+  if (!isOutputMode(outputMode)) throw new OutputSelectionError('Invalid output mode.');
+  if (!physical && pcmForMode(soundcard, outputMode) === null) {
+    throw new OutputSelectionError(`Mono and balanced output need a card and device name like hw:CARD=A,DEV=0, not "${soundcard}".`);
+  }
+  return { notes, outputMode };
 }
 
 function isPhysical(instance: StoredInstance): instance is StoredInstance & { outputPath: string; outputDev: number } {
@@ -221,17 +259,47 @@ export function buildEnvContent(instance: StoredInstance): string {
   const hostId = instance.hostId || instance.id;
   if (isPhysical(instance)) {
     const opts = `-h ${instance.host} -p ${instance.port} --hostID ${hostId} --instance ${instance.instanceNum}`;
-    return `# Snapclient instance: ${instance.name}\nSNAPCLIENT_OPTS="${opts}"\nSNAPCLIENT_OUTPUT_PATH="${instance.outputPath}"\nSNAPCLIENT_OUTPUT_DEV="${instance.outputDev}"\n`;
+    // Stereo adds no line, so existing env files stay byte for byte the same.
+    const mode = instance.outputMode !== 'stereo' ? `SNAPCLIENT_OUTPUT_MODE="${instance.outputMode}"\n` : '';
+    return `# Snapclient instance: ${instance.name}\nSNAPCLIENT_OPTS="${opts}"\nSNAPCLIENT_OUTPUT_PATH="${instance.outputPath}"\nSNAPCLIENT_OUTPUT_DEV="${instance.outputDev}"\n${mode}`;
   }
-  const opts = `-h ${instance.host} -p ${instance.port} -s ${instance.soundcard} --hostID ${hostId} --instance ${instance.instanceNum}`;
+  const soundcard = pcmForMode(instance.soundcard, instance.outputMode) ?? instance.soundcard;
+  const opts = `-h ${instance.host} -p ${instance.port} -s ${soundcard} --hostID ${hostId} --instance ${instance.instanceNum}`;
   return `# Snapclient instance: ${instance.name}\nSNAPCLIENT_OPTS="${opts}"\n`;
 }
 
 export class SnapclientInstanceService {
+  private alsaConfInstalled = false;
+
   constructor(
     private readonly alsaRoot = '/',
     private readonly stateDir = LAUNCH_STATE_DIR,
+    private readonly alsaConfPath = ALSA_CONF_PATH,
   ) {}
+
+  /**
+   * Writes the snapmgr_mono / snapmgr_balanced PCMs that mono and balanced
+   * instances open. Once per process; throws if it cannot be written, so
+   * saving such an instance fails instead of leaving it silent.
+   */
+  private async ensureAlsaConfig(): Promise<void> {
+    if (this.alsaConfInstalled) return;
+    const dir = path.dirname(this.alsaConfPath);
+    await (needsSudo() ? run('sudo', ['mkdir', '-p', dir]) : run('mkdir', ['-p', dir]));
+    await installPrivilegedFile(this.alsaConfPath, ALSA_CONF, { mode: 0o644 });
+    this.alsaConfInstalled = true;
+  }
+
+  /** At startup: refresh the ALSA PCMs if an instance uses them. Never throws. */
+  async installAlsaConfigIfUsed(): Promise<void> {
+    const used = db.prepare("SELECT 1 FROM snapclient_instances WHERE output_mode != 'stereo' LIMIT 1").get();
+    if (!used) return;
+    try {
+      await this.ensureAlsaConfig();
+    } catch (err) {
+      log.error({ err }, `Could not write ${this.alsaConfPath}; mono and balanced instances will not play`);
+    }
+  }
 
   /** Read-only: the PCM each zone uses now and who holds it. */
   async diagnoseZones(): Promise<ZoneDiagnosis[]> {
@@ -400,6 +468,21 @@ export class SnapclientInstanceService {
     }
   }
 
+  /** Plays the tone on `pcm` the way an instance in `mode` would. */
+  private async playToneInMode(pcm: string, mode: OutputMode): Promise<{ pcm: string }> {
+    const played = pcmForMode(pcm, mode);
+    if (played === null) throw new ToneError(`Mono and balanced output need a card and device name, not "${pcm}".`, pcm);
+    if (mode !== 'stereo') {
+      try {
+        await this.ensureAlsaConfig();
+      } catch (err: any) {
+        throw new ToneError(`Could not write ${this.alsaConfPath}: ${err.message}`, pcm);
+      }
+    }
+    await this.playTone(played);
+    return { pcm: played };
+  }
+
   /** Tone on an instance's own output. `null` if the instance does not exist. */
   async testInstanceTone(id: string): Promise<{ pcm: string } | null> {
     const row = this.getRow(id);
@@ -408,18 +491,17 @@ export class SnapclientInstanceService {
     const pcm = isPhysical(instance)
       ? await this.resolvePcm(instance.outputPath, instance.outputDev)
       : instance.soundcard;
-    await this.playTone(pcm);
-    return { pcm };
+    return this.playToneInMode(pcm, instance.outputMode);
   }
 
   /** Tone on a port before saving it. Only plain by-path names are accepted. */
-  async testOutputTone(outputPath: string, outputDev: number): Promise<{ pcm: string }> {
+  async testOutputTone(outputPath: string, outputDev: number, outputMode: OutputMode = 'stereo'): Promise<{ pcm: string }> {
     if (!isValidOutputPath(outputPath) || !Number.isInteger(outputDev) || outputDev < 0) {
       throw new ToneError('Invalid output port.');
     }
+    if (!isOutputMode(outputMode)) throw new ToneError('Invalid output mode.');
     const pcm = await this.resolvePcm(canonicalOutputPath(outputPath), outputDev);
-    await this.playTone(pcm);
-    return { pcm };
+    return this.playToneInMode(pcm, outputMode);
   }
 
   /** Best-effort `mkdir -p ENV_DIR`, sudo-prefixed via argv when needed. */
@@ -436,6 +518,7 @@ export class SnapclientInstanceService {
   }
 
   private async writeFiles(instance: StoredInstance): Promise<void> {
+    if (instance.outputMode !== 'stereo') await this.ensureAlsaConfig();
     await this.ensureEnvDir();
     await installPrivilegedFile(envFileName(instance.id), buildEnvContent(instance), { mode: 0o644 });
     await installPrivilegedFile(serviceFileName(instance.id), buildServiceContent(instance), { mode: 0o644 });
@@ -480,6 +563,7 @@ export class SnapclientInstanceService {
 
   async createInstance(data: InstanceInput): Promise<SnapclientInstanceView> {
     const output = await this.chooseOutput(data, null);
+    const extras = chooseExtras(data, null, output.soundcard, output.outputPath !== null);
     // randomUUID() (Task 8): the previous `inst-${Date.now()}` scheme could
     // collide when two instances were created within the same millisecond,
     // or across a clock change. Existing `inst-<timestamp>` ids keep working.
@@ -489,8 +573,8 @@ export class SnapclientInstanceService {
     // two creates; this runs before any unit or env file is written.
     try {
       db.prepare(
-        'INSERT INTO snapclient_instances (id, name, host, port, soundcard, host_id, instance_num, output_path, output_dev) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
-      ).run(id, data.name, data.host, data.port, output.soundcard, data.hostId || null, instanceNum, output.outputPath, output.outputDev);
+        'INSERT INTO snapclient_instances (id, name, host, port, soundcard, host_id, instance_num, output_path, output_dev, notes, output_mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      ).run(id, data.name, data.host, data.port, output.soundcard, data.hostId || null, instanceNum, output.outputPath, output.outputDev, extras.notes, extras.outputMode);
     } catch (err) {
       throw mapOutputConflict(err);
     }
@@ -506,6 +590,7 @@ export class SnapclientInstanceService {
       enabled: true,
       outputPath: output.outputPath,
       outputDev: output.outputDev,
+      ...extras,
     };
 
     await this.writeFiles(instance);
@@ -524,6 +609,7 @@ export class SnapclientInstanceService {
     if (!row) return null;
     const current = rowToInstance(row);
     const output = await this.chooseOutput(data, current);
+    const extras = chooseExtras(data, current, output.soundcard, output.outputPath !== null);
 
     // host_id and instance_num identify this client on the snapserver;
     // changing the output never touches them.
@@ -536,15 +622,21 @@ export class SnapclientInstanceService {
       soundcard: output.soundcard,
       outputPath: output.outputPath,
       outputDev: output.outputDev,
+      ...extras,
     };
 
     try {
       db.prepare(
-        'UPDATE snapclient_instances SET name=?, host=?, port=?, soundcard=?, host_id=?, output_path=?, output_dev=? WHERE id=?'
-      ).run(updated.name, updated.host, updated.port, updated.soundcard, updated.hostId, updated.outputPath, updated.outputDev, id);
+        'UPDATE snapclient_instances SET name=?, host=?, port=?, soundcard=?, host_id=?, output_path=?, output_dev=?, notes=?, output_mode=? WHERE id=?'
+      ).run(updated.name, updated.host, updated.port, updated.soundcard, updated.hostId, updated.outputPath, updated.outputDev, updated.notes, updated.outputMode, id);
     } catch (err) {
       throw mapOutputConflict(err);
     }
+
+    // A note changes nothing snapclient sees; do not interrupt playback for it.
+    const filesChanged =
+      buildEnvContent(updated) !== buildEnvContent(current) || buildServiceContent(updated) !== buildServiceContent(current);
+    if (!filesChanged) return this.toView(updated);
 
     await this.writeFiles(updated);
     const unit = unitName(id);

@@ -10,12 +10,16 @@
 #   SNAPCLIENT_OUTPUT_PATH  link name under /dev/snd/by-path
 #   SNAPCLIENT_OUTPUT_DEV   PCM device number
 #   SNAPCLIENT_OPTS         snapclient options without -s
+#   SNAPCLIENT_OUTPUT_MODE  stereo (default), mono or balanced; the last two
+#                           play through snapmgr_<mode> from
+#                           /etc/alsa/conf.d/60-snapcast-manager.conf
 #   RUNTIME_DIRECTORY       set by systemd (RuntimeDirectory=); state file
 # Test-only: SNAPCLIENT_LAUNCH_ROOT, SNAPCLIENT_BIN, SNAPCLIENT_LAUNCH_WAIT,
 #   SNAPCLIENT_LAUNCH_POLL.
 #
 # --resolve: print hw:<card>,<dev> and exit; no wait, no state file. Used
-#   by Snapcast Manager's test tone so it plays where snapclient would.
+#   by Snapcast Manager's test tone so it plays where snapclient would. The
+#   output mode is not applied; the state file also keeps hw:<card>,<dev>.
 #
 # Exit codes: 2 invalid input, 3 link is not a controlC device, 4 PCM
 # missing or not playback, 5 port missing after the wait, 6 port moved
@@ -31,6 +35,7 @@ POLL="${SNAPCLIENT_LAUNCH_POLL:-2}"
 OUTPUT_PATH="${SNAPCLIENT_OUTPUT_PATH:-}"
 OUTPUT_DEV="${SNAPCLIENT_OUTPUT_DEV:-}"
 OPTS="${SNAPCLIENT_OPTS:-}"
+OUTPUT_MODE="${SNAPCLIENT_OUTPUT_MODE:-stereo}"
 STATE_FILE=""
 if [ -n "${RUNTIME_DIRECTORY:-}" ]; then
   STATE_FILE="${RUNTIME_DIRECTORY%%:*}/state"
@@ -64,6 +69,10 @@ case "$OUTPUT_PATH" in
 esac
 case "$OUTPUT_DEV" in
   ''|*[!0-9]*) fail 2 invalid "invalid PCM device number '$OUTPUT_DEV'" ;;
+esac
+case "$OUTPUT_MODE" in
+  stereo|mono|balanced) ;;
+  *) fail 2 invalid "invalid output mode '$OUTPUT_MODE'" ;;
 esac
 
 # udev creates two names for the same USB port (-usb- and -usbv2-).
@@ -130,13 +139,17 @@ fi
 
 resolve "$WAIT"
 write_state running "$PCM"
-echo "snapclient-launch: $OUTPUT_PATH -> $PCM" >&2
+PLAY_PCM="$PCM"
+if [ "$OUTPUT_MODE" != stereo ]; then
+  PLAY_PCM="snapmgr_$OUTPUT_MODE:CARD=$CARD,DEV=$OUTPUT_DEV"
+fi
+echo "snapclient-launch: $OUTPUT_PATH -> $PLAY_PCM" >&2
 
 # OPTS is split on spaces on purpose, like systemd's $SNAPCLIENT_OPTS, but
 # systemd does not expand globs, so turn them off for this expansion.
 # shellcheck disable=SC2086
 set -f
-"$SNAPCLIENT_BIN" $OPTS -s "$PCM" &
+"$SNAPCLIENT_BIN" $OPTS -s "$PLAY_PCM" &
 child=$!
 set +f
 sleeper=""

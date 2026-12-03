@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import {
   controlSnapclientInstanceParamsSchema,
   createSnapclientInstanceBodySchema,
+  testOutputToneBodySchema,
 } from './snapclientInstances';
 
 // ---- POST / (create instance) ----
@@ -72,4 +73,17 @@ test('controlSnapclientInstanceParamsSchema accepts each of the five original al
 test('controlSnapclientInstanceParamsSchema rejects an action outside the allowlist', () => {
   const result = controlSnapclientInstanceParamsSchema.safeParse({ id: 'abc-123', action: 'reboot' });
   assert.equal(result.success, false);
+});
+
+test('notes and outputMode: passed through when valid, rejected when too long or unknown', () => {
+  const ok = createSnapclientInstanceBodySchema.safeParse({ name: 'Spa', soundcard: 'hw:0', notes: 'Input 1', outputMode: 'mono' });
+  assert.equal(ok.success, true);
+  if (ok.success) {
+    assert.equal(ok.data.notes, 'Input 1');
+    assert.equal(ok.data.outputMode, 'mono');
+  }
+  assert.equal(createSnapclientInstanceBodySchema.safeParse({ name: 'Spa', soundcard: 'hw:0', notes: 'x'.repeat(501) }).success, false);
+  assert.equal(createSnapclientInstanceBodySchema.safeParse({ name: 'Spa', soundcard: 'hw:0', outputMode: 'surround' }).success, false);
+  assert.equal(testOutputToneBodySchema.safeParse({ outputPath: 'p', outputDev: 0, outputMode: 'balanced' }).success, true);
+  assert.equal(testOutputToneBodySchema.safeParse({ outputPath: 'p', outputDev: 0, outputMode: 'x' }).success, false);
 });
