@@ -950,6 +950,18 @@ Hand-read. Response:
 `pcm` is the `hw:<card>,<dev>` the port maps to right now; it can change
 between boots. `inUseBy` is `{ "id", "name" }` or `null`.
 
+### `GET /api/snapclient-instances/diagnostics` — AUTH
+
+Read-only. Reads `/proc/asound` and `/proc/<pid>` only; runs no command and
+changes nothing on the host.
+
+Hand-read. Response `{ "zones": ZoneDiagnosis[] }`. Fields: `id`, `name`,
+`savedOutput`, `outputPort`, `outputDev`, `pcm`, `serviceState`,
+`snapclientPid`, `holder` (`{ pid, process, instanceId, instanceName }` or
+`null`), `stream` (`{ format, rate, channels }` or `null`), `state`
+(`playing` | `idle` | `stopped` | `missing` | `unverifiable`) and `warnings[]`
+with kinds `shared-pcm`, `foreign-holder` and `duplicate-client`.
+
 ### `POST /api/snapclient-instances/outputs/tone` — AUTH — **Zod** (`testOutputToneBodySchema`)
 
 Plays the test tone (1 s, 700 Hz) on a physical port before it is saved.

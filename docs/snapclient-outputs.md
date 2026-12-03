@@ -108,6 +108,28 @@ For each zone, one at a time:
    <port> (waiting)" and keeps retrying.
 3. Plug it back into the same port. Its zone starts again by itself.
 
+## Output diagnostics
+
+The **Output diagnostics** section on the client dashboard is read-only.
+For each zone it shows the saved output, the ALSA PCM it resolves to now,
+the PID of its snapclient, the process that has that PCM open, and the
+format and rate in use.
+
+- **Not playing** while snapclient runs and the PCM is free is normal:
+  snapclient closes the device when nothing plays.
+- **… is also the output of: …** — two zones resolve to the same PCM.
+  One of them is on the wrong port; fix it with **Switch to physical port**
+  or by choosing another port.
+- **Held by another process** — something else (PipeWire, PulseAudio,
+  `aplay`, …) has the zone's DAC open. Stop it or exclude that card from it.
+- **Held by the snapclient of …** — another zone plays on this DAC.
+- **Same host ID … and instance …** — two zones register as the same
+  Snapserver client, so the server mixes up their groups and volumes. Give
+  one of them another host ID.
+
+Use **Test tone** on each row to check which room the zone plays in. While
+the zone itself plays, its DAC is busy and the tone reports it.
+
 Useful commands on the host:
 
 ```bash

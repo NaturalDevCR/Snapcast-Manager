@@ -17,6 +17,7 @@ import Button from '../components/ui/Button.vue';
 import JobLogPanel from '../components/JobLogPanel.vue';
 import OutputPicker from '../components/snapclient/OutputPicker.vue';
 import InstanceOutputSummary from '../components/snapclient/InstanceOutputSummary.vue';
+import OutputDiagnostics from '../components/snapclient/OutputDiagnostics.vue';
 
 const { t } = useI18n({ useScope: 'global' });
 const systemStore = useSystemStore();
@@ -100,6 +101,7 @@ async function submitForm() {
     }
     closeModal();
     await Promise.all([instanceStore.fetchInstances(), instanceStore.fetchOutputs()]);
+    void loadDiagnostics();
   } catch (err: any) {
     uiStore.showToast(t('clientDashboard.errorToast') + err.message, 'error');
   }
@@ -112,6 +114,26 @@ async function handleInstanceTone(inst: SnapclientInstance) {
   } catch (err: any) {
     uiStore.showToast(t('clientDashboard.toneFailed', { error: err.message }), 'error');
   }
+}
+
+const diagLoading = ref(false);
+const diagError = ref('');
+
+async function loadDiagnostics() {
+  diagLoading.value = true;
+  diagError.value = '';
+  try {
+    await instanceStore.fetchDiagnostics();
+  } catch (err: any) {
+    diagError.value = err.message;
+  } finally {
+    diagLoading.value = false;
+  }
+}
+
+function handleDiagnosticTone(id: string) {
+  const inst = instanceStore.instances.find(i => i.id === id);
+  if (inst) void handleInstanceTone(inst);
 }
 
 // ── Delete instance (destructive: deletes files) ────────────────────────
@@ -130,6 +152,7 @@ async function handleDelete() {
     await instanceStore.deleteInstance(inst.id);
     uiStore.showToast(t('clientDashboard.instanceDeleted', { name: inst.name }), 'success');
     await instanceStore.fetchOutputs();
+    void loadDiagnostics();
   } catch (err: any) {
     uiStore.showToast(t('clientDashboard.deleteFailed') + err.message, 'error');
   } finally {
@@ -221,6 +244,7 @@ onMounted(async () => {
   await systemStore.refreshAll();
   if (systemStore.installedPackages.snapclient) {
     await Promise.all([instanceStore.fetchInstances(), instanceStore.fetchOutputs()]);
+    void loadDiagnostics();
   }
 });
 </script>
@@ -405,6 +429,17 @@ onMounted(async () => {
               </div>
             </Card>
           </div>
+        </section>
+
+        <section v-if="instanceStore.instances.length > 0" class="space-y-4">
+          <SectionHeader :title="t('clientDashboard.diagnostics')" :description="t('clientDashboard.diagnosticsDescription')" />
+          <OutputDiagnostics
+            :zones="instanceStore.diagnostics"
+            :loading="diagLoading"
+            :error="diagError"
+            @refresh="loadDiagnostics"
+            @tone="handleDiagnosticTone"
+          />
         </section>
       </template>
 
