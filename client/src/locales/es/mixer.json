@@ -15,5 +15,7 @@
   "volumeOf": "Volumen de {name}",
   "volumeOfChannel": "Volumen de {name}, {channel}",
   "writeFailed": "No se pudo cambiar el mezclador: {error}",
-  "savedNote": "Se guarda solo con alsactl store, así que se conserva al reiniciar."
+  "savedNote": "Se guarda solo con alsactl store, así que se conserva al reiniciar.",
+  "noInstance": "Sin instancia",
+  "usedBy": "Usada por {names}"
 }

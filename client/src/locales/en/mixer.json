@@ -15,5 +15,7 @@
   "volumeOf": "{name} volume",
   "volumeOfChannel": "{name} volume, {channel}",
   "writeFailed": "Could not change the mixer: {error}",
-  "savedNote": "Saved automatically with alsactl store, so settings survive a reboot."
+  "savedNote": "Saved automatically with alsactl store, so settings survive a reboot.",
+  "noInstance": "No instance",
+  "usedBy": "Used by {names}"
 }
