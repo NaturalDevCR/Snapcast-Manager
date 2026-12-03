@@ -29,7 +29,7 @@ import type {
 // truthiness existed for `name`/`soundcard` -- `z.string().min(1)` is a
 // disclosed tightening (a non-string value is now rejected instead of
 // silently accepted) matching schemas/pipeSources.ts's policy.
-export const createSnapclientInstanceBodySchema = z
+export const createSnapclientInstanceBodySchema: z.ZodSchema<CreateSnapclientInstanceInput> = z
   .object({
     name: z.string().min(1, 'name and soundcard are required'),
     host: z.string().optional(),
@@ -45,7 +45,7 @@ export const createSnapclientInstanceBodySchema = z
       soundcard: raw.soundcard,
       hostId: raw.hostId,
     })
-  );
+  ) as unknown as z.ZodSchema<CreateSnapclientInstanceInput>; // Task 5 replaces this schema; the cast keeps validate()'s input==output typing happy meanwhile
 
 // ---- POST /api/snapclient-instances/alsa/:cardId ----
 export const setAlsaVolumeBodySchema: z.ZodSchema<SetAlsaVolumeInput> = z.object({

@@ -208,6 +208,8 @@ test('runMigrations is idempotent: a second run on an already-migrated DB is a n
 // filtered out below before comparing rather than excluding the whole table.
 const COLUMNS_WITH_NO_OLD_CODE_EQUIVALENT: Record<string, string[]> = {
   users: ['onboarding_step', 'onboarding_dismissed'],
+  // Migration 8 (physical output ports) is new too.
+  snapclient_instances: ['output_path', 'output_dev'],
 };
 
 test('fresh DB via the new migration system is structurally identical to one produced by the OLD code (PRAGMA table_info per table)', () => {

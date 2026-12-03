@@ -262,6 +262,21 @@ export const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 8,
+    name: 'snapclient_instances.output_path/output_dev (physical output ports)',
+    isApplied: db =>
+      columnExists(db, 'snapclient_instances', 'output_path') && columnExists(db, 'snapclient_instances', 'output_dev'),
+    // NULL in both = legacy instance that keeps its hw:CARD=<id> soundcard.
+    // No backfill: an ID like A_1 may already point at a different DAC than
+    // the user set up, so only the user can pick the port.
+    up: db => {
+      db.exec(`
+        ALTER TABLE snapclient_instances ADD COLUMN output_path TEXT;
+        ALTER TABLE snapclient_instances ADD COLUMN output_dev INTEGER;
+      `);
+    },
+  },
 ];
 
 /**
