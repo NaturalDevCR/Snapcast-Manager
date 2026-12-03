@@ -151,3 +151,29 @@ test('needsSudo() returns true when running as a non-root uid', () => {
     else delete (process as any).getuid;
   }
 });
+
+test('ExecError names a missing binary instead of "exited with code null"', async () => {
+  await assert.rejects(
+    () => run('definitely-not-a-real-binary-xyz', []),
+    (err: unknown) => {
+      assert.ok(err instanceof ExecError);
+      assert.equal(err.exitCode, null);
+      assert.equal(err.errno, 'ENOENT');
+      assert.equal(err.message, 'definitely-not-a-real-binary-xyz not found');
+      return true;
+    },
+  );
+});
+
+test('ExecError says when a process was stopped by a signal (timeout)', async () => {
+  await assert.rejects(
+    () => run('sleep', ['5'], { timeoutMs: 100 }),
+    (err: unknown) => {
+      assert.ok(err instanceof ExecError);
+      assert.equal(err.exitCode, null);
+      assert.equal(err.signal, 'SIGTERM');
+      assert.equal(err.message, 'sleep timed out and was stopped (SIGTERM)');
+      return true;
+    },
+  );
+});
