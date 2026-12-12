@@ -30,8 +30,8 @@ export function importDatabase(live: Database.Database, backupPath: string): voi
         const present = new Set(columns('main', name));
         const shared = columns('backup', name).filter(c => present.has(c)).map(quote).join(', ');
         if (!shared) continue;
-        live.exec(`DELETE FROM main.${quote(name)}`);
-        live.exec(`INSERT INTO main.${quote(name)} (${shared}) SELECT ${shared} FROM backup.${quote(name)}`);
+        live.prepare(`DELETE FROM main.${quote(name)}`).run();
+        live.prepare(`INSERT INTO main.${quote(name)} (${shared}) SELECT ${shared} FROM backup.${quote(name)}`).run();
       }
     })();
   } finally {
