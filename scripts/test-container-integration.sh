@@ -530,10 +530,13 @@ step_6_old_style_db_migration() {
 
   [ -f "$DB_PATH" ] || fail "Step 6: DB file $DB_PATH does not exist"
 
-  local applied_count
+  # Counted from the source, so adding a migration does not break this step.
+  local expected_count applied_count
+  expected_count="$(grep -cE '^[[:space:]]+version: [0-9]+,' "${REPO_DIR}/server/src/database/migrations.ts")"
+  [ "$expected_count" -gt 0 ] || fail "Step 6: found no migrations in server/src/database/migrations.ts"
   applied_count="$(sqlite3 "$DB_PATH" "SELECT count(*) FROM schema_migrations;")"
-  [ "$applied_count" = "7" ] || fail "Step 6: expected schema_migrations to have all 7 real migrations recorded before the test (this DB genuinely went through startup migration during steps 1-5), got $applied_count"
-  ok "Sanity check: this is a REAL database that ran all 7 migrations for real during steps 1-5 (schema_migrations has 7 rows)"
+  [ "$applied_count" = "$expected_count" ] || fail "Step 6: expected schema_migrations to have all $expected_count real migrations recorded before the test (this DB genuinely went through startup migration during steps 1-5), got $applied_count"
+  ok "Sanity check: this is a REAL database that ran all $expected_count migrations for real during steps 1-5"
 
   local pre_pipe_count
   pre_pipe_count="$(sqlite3 "$DB_PATH" "SELECT count(*) FROM radio_pipe_streams;")"
@@ -595,14 +598,14 @@ step_6_old_style_db_migration() {
   [ "$pipe_count" = "2" ] || fail "Step 6: expected 2 pipe sources to survive the old-style-DB migration, got $pipe_count: $(cat "$API_BODY_FILE")"
   ok "Both pre-existing pipe sources (steps 3+4) survived the migration"
 
-  # schema_migrations was rebuilt (CREATE TABLE IF NOT EXISTS) and all 7
+  # schema_migrations was rebuilt (CREATE TABLE IF NOT EXISTS) and all
   # versions were recorded WITHOUT re-running any up() (isApplied() short-
   # circuited every one of them, since the tables/columns already existed)
   # -- the actual thing this step exists to prove.
   local post_migration_count
   post_migration_count="$(sqlite3 "$DB_PATH" "SELECT count(*) FROM schema_migrations;")"
-  [ "$post_migration_count" = "7" ] || fail "Step 6: expected schema_migrations to have all 7 versions recorded after startup, got $post_migration_count"
-  ok "schema_migrations rebuilt with all 7 versions recorded, none of them re-ran up() against already-present tables/columns"
+  [ "$post_migration_count" = "$expected_count" ] || fail "Step 6: expected schema_migrations to have all $expected_count versions recorded after startup, got $post_migration_count"
+  ok "schema_migrations rebuilt with all $expected_count versions recorded, none of them re-ran up() against already-present tables/columns"
 }
 
 
