@@ -288,7 +288,8 @@ export class SystemService {
     jobService.log(`${unit} did not become active after installing ${pkg}; rolling back using pre-install backup ${backup.fileName}...`);
     let restoreOutcome: string;
     try {
-      restoreOutcome = await backupService.restoreBackup(backup.fileName);
+      const restored = await backupService.restoreBackup(backup.fileName);
+      restoreOutcome = [restored.message, ...restored.warnings].join('; ');
     } catch (restoreErr: any) {
       const msg = `${pkg} was installed but ${unit} did not become active afterward, and the automatic rollback to backup ${backup.fileName} ALSO failed: ${restoreErr?.message || restoreErr}. Manual intervention is required.`;
       jobService.log(msg);

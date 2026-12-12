@@ -2776,7 +2776,7 @@ test('installPackage() genuinely calls restoreBackup() and logs a real rollback 
       files: ['/some/relevant/file'],
     }));
     const { calls: restoreCalls, restore: restoreRestoreBackup } = stubRestoreBackup(
-      async () => `Restored from /var/backups/snapmanager/${fileName}`,
+      async () => ({ message: `Restored from /var/backups/snapmanager/${fileName}`, warnings: [] }),
     );
     const { restore: restoreIsActive } = stubIsActive(() => false);
     const { calls: logCalls, restore: restoreJobLog } = stubJobLog();
