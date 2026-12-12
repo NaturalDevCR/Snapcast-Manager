@@ -14,12 +14,30 @@
 // close `check-no-shell-injection.sh` across the codebase.
 
 import fs from 'fs/promises';
+import os from 'os';
+import path from 'path';
 import { run, needsSudo } from '../platform/exec';
-import { dbDir } from '../database';
+import { control, daemonReload, isActive } from '../platform/systemd';
+import { KeyedMutex } from '../platform/mutex';
+import db, { dbDir, dbPath } from '../database';
+import { importDatabase } from './dbImport';
 import { WATCHDOGS_CONFIG_DIR } from './watchdog';
 import { MPD_CONF_PATHS } from './pipeSources';
 
-const BACKUP_DIR = '/var/backups/snapmanager';
+export const BACKUP_DIR = '/var/backups/snapmanager';
+export const SNAPSERVER_UNIT = 'snapserver.service';
+export const SNAPSERVER_STATE_DIR = '/var/lib/snapserver';
+/** Units this app generates, which a restore may have to bring back. */
+const MANAGED_UNIT_RE = /^(snapclient-manager|snapcast-radio)-.*\.service$/;
+
+/** One restore at a time: each stops and starts the same services. */
+export const restoreLock = new KeyedMutex();
+
+export interface RestoreResult {
+  message: string;
+  /** Steps that failed after the files were already in place. */
+  warnings: string[];
+}
 const MAX_BACKUPS = 15;
 
 const SCHEDULED_BACKUP_DIR = `${BACKUP_DIR}/scheduled`;
@@ -110,7 +128,7 @@ export class BackupService {
    * sudo-prefixes; `control()` always does), every call site in this file
    * sudo-gates via `needsSudo()` -- there is no unprivileged variant here.
    */
-  private privileged(bin: string, args: string[]): Promise<{ stdout: string; stderr: string }> {
+  privileged(bin: string, args: string[]): Promise<{ stdout: string; stderr: string }> {
     return needsSudo() ? run('sudo', [bin, ...args]) : run(bin, args);
   }
 
@@ -155,11 +173,11 @@ export class BackupService {
    * -- e.g. local dev run as root), `getuid()`/`getgid()` are already 0,
    * so this is a harmless root:root-to-root:root no-op.
    */
-  private async chownToSelf(fullPath: string): Promise<void> {
+  async chownToSelf(fullPath: string, recursive = false): Promise<void> {
     const uid = process.getuid?.();
     const gid = process.getgid?.();
     if (uid === undefined || gid === undefined) return;
-    await this.privileged('chown', [`${uid}:${gid}`, fullPath]);
+    await this.privileged('chown', [...(recursive ? ['-R'] : []), `${uid}:${gid}`, fullPath]);
   }
 
   private async ensureScheduledBackupDir(): Promise<void> {
@@ -593,16 +611,21 @@ export class BackupService {
    * directory entry in a read-only location, which is the one case this
    * approach would not cover.
    */
-  async restoreBackup(backupName: string): Promise<string> {
+  async restoreBackup(backupName: string): Promise<RestoreResult> {
     const fullPath = resolveBackupPath(backupName);
     if (!(await this.pathExists(fullPath))) {
       throw new Error(`Backup ${backupName} not found`);
     }
+    return restoreLock.withLock('restore', () => this.applyBackup(fullPath));
+  }
 
+  private async applyBackup(fullPath: string): Promise<RestoreResult> {
     // Staged under BACKUP_DIR (already fully read-write, no individually-
     // granted-file restrictions there), so extracting into it never hits
     // the problem this whole approach exists to avoid.
     const stagingDir = `${BACKUP_DIR}/.restore-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const warnings: string[] = [];
+    let tmpDir: string | null = null;
     await this.privileged('mkdir', ['-p', stagingDir]);
     try {
       // Member names were stored WITH their leading `/` (the archive was
@@ -612,17 +635,85 @@ export class BackupService {
       // write straight back to the real paths, defeating the staging step
       // entirely.
       await this.privileged('tar', ['-xzf', fullPath, '-C', stagingDir]);
-      // `-r` (recursive, content only -- see this method's own docstring
-      // for why NOT `-a`/`--archive`) `-T` (treat DEST as the literal
-      // target, not "copy SRC INTO DEST") merges the staged tree onto the
-      // real root filesystem, overwriting each already-existing
-      // file/directory's CONTENT via truncation -- never unlinking, never
-      // touching ancestor directory metadata.
-      await this.privileged('cp', ['-r', '-T', stagingDir, '/']);
+
+      // The database is open in this process: take it out of the tree that
+      // gets copied over the filesystem and import its rows instead.
+      tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'snapmanager-restore-'));
+      const backupDb = await this.takeStagedDatabase(stagingDir, tmpDir);
+      const units = await this.stagedUnits(stagingDir);
+
+      // snapserver keeps its state in memory and writes server.json when it
+      // changes and on shutdown, so it must be down while the file is copied.
+      const snapserverWasActive = await isActive(SNAPSERVER_UNIT);
+      if (snapserverWasActive) await control(SNAPSERVER_UNIT, 'stop');
+      try {
+        // `-r` (recursive, content only -- see this method's own docstring
+        // for why NOT `-a`/`--archive`) `-T` (treat DEST as the literal
+        // target, not "copy SRC INTO DEST") merges the staged tree onto the
+        // real root filesystem, overwriting each already-existing
+        // file/directory's CONTENT via truncation -- never unlinking, never
+        // touching ancestor directory metadata.
+        await this.privileged('cp', ['-r', '-T', stagingDir, '/']);
+        if (await this.pathExists(`${stagingDir}${SNAPSERVER_STATE_DIR}`)) {
+          await this.restoreStateOwnership();
+        }
+        if (backupDb) importDatabase(db, backupDb);
+        await this.reviveUnits(units, warnings);
+      } finally {
+        if (snapserverWasActive) await control(SNAPSERVER_UNIT, 'start');
+      }
     } finally {
       await this.privileged('rm', ['-rf', stagingDir]).catch(() => {});
+      if (tmpDir) await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
     }
-    return `Restored from ${fullPath}`;
+    return { message: `Restored from ${fullPath}`, warnings };
+  }
+
+  /** Files `cp` had to create are root's; give them back to snapserver,
+   * using whoever owns the state directory itself. */
+  async restoreStateOwnership(): Promise<void> {
+    const owner = await fs.stat(SNAPSERVER_STATE_DIR).catch(() => null);
+    if (!owner) return;
+    await this.privileged('chown', ['-R', `${owner.uid}:${owner.gid}`, SNAPSERVER_STATE_DIR]);
+  }
+
+  /** Copies the staged database to `tmpDir` and removes it from the staging
+   * tree. Null when the archive holds none. */
+  private async takeStagedDatabase(stagingDir: string, tmpDir: string): Promise<string | null> {
+    const staged = `${stagingDir}${dbDir}/${path.basename(dbPath)}`;
+    if (!(await this.pathExists(staged))) return null;
+    await this.chownToSelf(`${stagingDir}${dbDir}`, true);
+    const copy = path.join(tmpDir, path.basename(dbPath));
+    await fs.copyFile(staged, copy);
+    if (await this.pathExists(`${staged}-wal`)) await fs.copyFile(`${staged}-wal`, `${copy}-wal`);
+    await this.privileged('rm', ['-f', staged, `${staged}-wal`, `${staged}-shm`]);
+    return copy;
+  }
+
+  /** The managed units in the staged tree, noting which are gone from the host. */
+  private async stagedUnits(stagingDir: string): Promise<{ name: string; missing: boolean }[]> {
+    let names: string[] = [];
+    try {
+      names = (await fs.readdir(`${stagingDir}${SYSTEMD_DIR}`)).filter(n => MANAGED_UNIT_RE.test(n));
+    } catch {
+      return [];
+    }
+    return Promise.all(names.map(async name => ({ name, missing: !(await this.pathExists(`${SYSTEMD_DIR}/${name}`)) })));
+  }
+
+  /** A deleted unit comes back enabled and started; a running one is
+   * restarted to pick up its restored settings. A stopped one stays stopped. */
+  private async reviveUnits(units: { name: string; missing: boolean }[], warnings: string[]): Promise<void> {
+    if (units.length === 0) return;
+    await daemonReload().catch(err => warnings.push(`daemon-reload: ${err.message}`));
+    for (const { name, missing } of units) {
+      try {
+        if (missing) await control(name, 'enable');
+        if (missing || (await isActive(name))) await control(name, 'restart');
+      } catch (err: any) {
+        warnings.push(`${name}: ${err.message}`);
+      }
+    }
   }
 
   async deleteBackup(backupName: string): Promise<void> {

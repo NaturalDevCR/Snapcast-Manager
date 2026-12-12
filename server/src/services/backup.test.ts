@@ -709,45 +709,71 @@ test('deleteBackup() rejects an invalid backup filename BEFORE ever calling run(
 // files in place instead of unlinking them; NOT `-a`/`--archive`, which was
 // also confirmed for real to fail trying to preserve ancestor directories'
 // own metadata -- see backup.ts's own docstring), then removes the staging dir.
-test('restoreBackup() stages via tar into BACKUP_DIR then cp -r -T onto /, sudo-gated when needsSudo() is true', async () => {
+test('restoreBackup() stops snapserver around the copy and starts it again, so it cannot overwrite the restored state', async () => {
   const calls: Call[] = [];
-  const restoreRun = stubRun(calls);
+  const restoreRun = stubModuleFn(execModule, 'run', async (bin: string, args: string[]) => {
+    calls.push({ bin, args });
+    return { stdout: args.includes('is-active') ? 'active\n' : '', stderr: '' };
+  });
   const restoreSudo = stubNeedsSudo(true);
-  const restoreAccess = stubModuleFn(fsPromisesDefault, 'access', async () => {}); // backup "exists"
+  // The archive "exists" and holds no database and no units.
+  const restoreAccess = stubModuleFn(fsPromisesDefault, 'access', async (p: string) => {
+    if (p.endsWith('/snapmanager.db') || p.includes('.db')) throw new Error('ENOENT');
+  });
+  const restoreReaddir = stubModuleFn(fsPromisesDefault, 'readdir', async () => []);
+  const restoreStat = stubModuleFn(fsPromisesDefault, 'stat', async () => ({ uid: 110, gid: 111 }));
   try {
-    const service = new BackupService();
-    const message = await service.restoreBackup('pre-general-20260101-120000.tar.gz');
-    assert.equal(calls.length, 4, `expected 4 calls (mkdir, tar, cp, rm), got: ${JSON.stringify(calls)}`);
-
-    assert.equal(calls[0].bin, 'sudo');
-    assert.equal(calls[0].args[0], 'mkdir');
-    assert.equal(calls[0].args[1], '-p');
+    const result = await new BackupService().restoreBackup('pre-general-20260101-120000.tar.gz');
     const stagingDir = calls[0].args[2];
-    assert.ok(
-      stagingDir.startsWith(`${BACKUP_DIR}/.restore-`),
-      `staging dir should live under BACKUP_DIR, got: ${stagingDir}`,
+    assert.ok(stagingDir.startsWith(`${BACKUP_DIR}/.restore-`), `staging dir should live under BACKUP_DIR, got: ${stagingDir}`);
+    assert.deepEqual(
+      calls.map(c => c.args.join(' ')),
+      [
+        `mkdir -p ${stagingDir}`,
+        `tar -xzf ${BACKUP_DIR}/pre-general-20260101-120000.tar.gz -C ${stagingDir}`,
+        'is-active snapserver.service',
+        'systemctl stop snapserver.service',
+        `cp -r -T ${stagingDir} /`,
+        'chown -R 110:111 /var/lib/snapserver',
+        'systemctl start snapserver.service',
+        `rm -rf ${stagingDir}`,
+      ],
     );
-
-    assert.equal(calls[1].bin, 'sudo');
-    assert.deepEqual(calls[1].args, [
-      'tar',
-      '-xzf',
-      `${BACKUP_DIR}/pre-general-20260101-120000.tar.gz`,
-      '-C',
-      stagingDir,
-    ]);
-
-    assert.equal(calls[2].bin, 'sudo');
-    assert.deepEqual(calls[2].args, ['cp', '-r', '-T', stagingDir, '/']);
-
-    assert.equal(calls[3].bin, 'sudo');
-    assert.deepEqual(calls[3].args, ['rm', '-rf', stagingDir]);
-
-    assert.match(message, /Restored from/);
+    assert.match(result.message, /Restored from/);
+    assert.deepEqual(result.warnings, []);
   } finally {
     restoreRun();
     restoreSudo();
     restoreAccess();
+    restoreReaddir();
+    restoreStat();
+  }
+});
+
+test('restoreBackup() leaves a stopped snapserver stopped, and starts a stopped-for-restore one even if the copy fails', async () => {
+  for (const active of [false, true]) {
+    const calls: string[] = [];
+    const restoreRun = stubModuleFn(execModule, 'run', async (_bin: string, args: string[]) => {
+      calls.push(args.join(' '));
+      if (args[0] === 'cp') throw new Error('cp exited with code 1');
+      return { stdout: args.includes('is-active') && active ? 'active' : 'inactive', stderr: '' };
+    });
+    const restoreSudo = stubNeedsSudo(true);
+    const restoreAccess = stubModuleFn(fsPromisesDefault, 'access', async (p: string) => {
+      if (p.includes('.db')) throw new Error('ENOENT');
+    });
+    const restoreReaddir = stubModuleFn(fsPromisesDefault, 'readdir', async () => []);
+    try {
+      await assert.rejects(() => new BackupService().restoreBackup('pre-general-20260101-120000.tar.gz'), /cp exited/);
+      assert.equal(calls.includes('systemctl start snapserver.service'), active);
+      assert.equal(calls.includes('systemctl stop snapserver.service'), active);
+      assert.ok(calls.at(-1)!.startsWith('rm -rf '));
+    } finally {
+      restoreRun();
+      restoreSudo();
+      restoreAccess();
+      restoreReaddir();
+    }
   }
 });
 
