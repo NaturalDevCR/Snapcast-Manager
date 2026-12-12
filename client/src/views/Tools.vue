@@ -8,6 +8,7 @@ import Layout from '../components/Layout.vue';
 import PageHeader from '../components/ui/PageHeader.vue';
 import ConfirmDialog from '../components/ConfirmDialog.vue';
 import ConfirmDestructive from '../components/ui/ConfirmDestructive.vue';
+import BackupHistory from '../components/backups/BackupHistory.vue';
 
 const { t } = useI18n({ useScope: 'global' });
 const uiStore = useUIStore();
@@ -278,8 +279,12 @@ async function restoreBackup() {
   if (!backup) return;
   backupsLoading.value = true;
   try {
-    await fetchApi('/system/backups/restore', { method: 'POST', body: JSON.stringify({ name: backup.name }) });
-    uiStore.showToast(t('tools.backupRestored'), 'success', 8000);
+    const result = await fetchApi('/system/backups/restore', { method: 'POST', body: JSON.stringify({ name: backup.name }) });
+    if (result.warnings?.length) {
+      uiStore.showToast(t('tools.restoreWarnings') + result.warnings.join('; '), 'error', 10000);
+    } else {
+      uiStore.showToast(t('tools.backupRestored'), 'success', 8000);
+    }
   } catch (e: any) {
     uiStore.showToast(t('tools.failedToRestoreBackup') + e.message, 'error');
   } finally {
@@ -619,6 +624,8 @@ onMounted(() => {
             </div>
           </div>
         </div>
+
+        <BackupHistory />
 
         <div class="bg-brand-surface/80 border border-line rounded-2xl shadow-sm overflow-hidden">
           <div class="px-6 py-4 border-b border-line bg-inset flex items-center justify-between">

@@ -1443,22 +1443,54 @@ Hand-read. Response:
 
 ### `POST /api/system/backups/restore` — AUTH
 
-Restores a backup archive. The name must match
-`pre-<component>-<timestamp>.tar.gz`.
+Restores a backup archive (`pre-<component>-<timestamp>.tar.gz` or
+`scheduled-<timestamp>.tar.gz`). Snapserver is stopped while the files are
+copied, the app database is imported table by table, and deleted snapclient
+units are enabled and started again.
 
-Hand-read. Request body:
+Request body:
 
 ```json
-{ "name": "pre-snapserver-20260828-000000.tar.gz" }
+{ "name": "scheduled-20260828-000000.tar.gz" }
 ```
 
-Response:
+Response (`warnings` lists steps that failed after the files were in place):
 
 ```json
-{ "message": "Restored from /var/backups/snapmanager/pre-snapserver-20260828-000000.tar.gz" }
+{ "message": "Restored from /var/backups/snapmanager/scheduled/scheduled-20260828-000000.tar.gz", "warnings": [] }
 ```
 
 Errors: `400` "Missing backup name".
+
+### `GET /api/system/backups/history` — AUTH
+
+Every backup with the zones and local instances it holds, plus Snapserver's
+current zones (`null` when it does not answer). `zones` or `instances` is
+`null` when the archive does not hold them.
+
+```json
+{
+  "current": [],
+  "backups": [
+    {
+      "name": "scheduled-20260828-000000.tar.gz",
+      "type": "scheduled",
+      "mtime": "2026-08-28T00:00:00.000Z",
+      "zones": [ { "id": "g1", "name": "Lobby", "stream": "radio", "muted": false,
+                   "clients": [ { "id": "aa", "name": "Lobby left", "ip": "10.0.0.2", "volume": 55, "muted": false } ] } ],
+      "instances": ["Lobby"]
+    }
+  ]
+}
+```
+
+### `POST /api/system/backups/restore-zones` — AUTH
+
+Restores only Snapserver's `server.json` (zones, client names, volumes). The
+current file is first copied to `/var/backups/snapmanager/state-undo/`.
+
+Request body: `{ "name": "scheduled-20260828-000000.tar.gz" }`. Response:
+`{ "zones": 4, "snapserverRestarted": true }`.
 
 ### `DELETE /api/system/backups/:name` — AUTH
 

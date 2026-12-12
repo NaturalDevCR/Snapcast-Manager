@@ -4,6 +4,8 @@ import { systemService } from '../services/system';
 import { configService } from '../services/config';
 import { backupService, resolveBackupPath } from '../services/backup';
 import { BackupScheduleService, BACKUP_ALREADY_IN_PROGRESS_MESSAGE } from '../services/backupSchedule';
+import { backupStateService, parseZones } from '../services/backupState';
+import { executeSnapcastRpc } from '../utils/snapcastRpc';
 import { jobService } from '../services/jobs';
 import { authenticateToken } from '../auth';
 import { spawn } from 'child_process';
@@ -208,14 +210,46 @@ router.get('/backups', async (_req: Request, res: Response) => {
     }
 });
 
+/** Every backup with the zones it holds, next to the zones live right now. */
+router.get('/backups/history', async (_req: Request, res: Response) => {
+    try {
+        const current = await executeSnapcastRpc('Server.GetStatus')
+            .then((status: any) => parseZones(status?.server?.groups))
+            .catch(() => null);
+        const backups = [];
+        // One at a time: each read unpacks part of an archive.
+        for (const { name, type, mtime } of await backupService.listBackups()) {
+            try {
+                backups.push({ name, type, mtime, ...(await backupStateService.read(name)) });
+            } catch (error: any) {
+                backups.push({ name, type, mtime, zones: null, instances: null, error: error.message });
+            }
+        }
+        res.json({ current, backups });
+    } catch (error: any) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
+router.post('/backups/restore-zones', async (req: Request, res: Response) => {
+    const { name } = req.body;
+    if (!name || typeof name !== 'string') {
+        return res.status(400).json({ error: 'Missing backup name' });
+    }
+    try {
+        res.json(await backupStateService.restoreZones(name));
+    } catch (error: any) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
 router.post('/backups/restore', async (req: Request, res: Response) => {
     const { name } = req.body;
     if (!name || typeof name !== 'string') {
         return res.status(400).json({ error: 'Missing backup name' });
     }
     try {
-        const output = await backupService.restoreBackup(name);
-        res.json({ message: output });
+        res.json(await backupService.restoreBackup(name));
     } catch (error: any) {
         res.status(500).json({ error: error.message });
     }
