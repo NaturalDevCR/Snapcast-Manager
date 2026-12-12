@@ -8,6 +8,16 @@ each `release.yml` run (see .github/workflows/release.yml) -- do not hand
 edit entries below; amend the source commit message instead and
 regenerate.
 
+## [0.8.0] - 2026-12-12
+
+### 🚀 Features
+
+- *(backup)* Show the zones in each backup and restore only those
+
+### 🐛 Bug Fixes
+
+- *(backup)* Make restore actually bring back zones and instances
+- *(backup)* Run the restore statements through prepare()
 ## [0.7.0] - 2026-12-03
 
 ### 🚀 Features
