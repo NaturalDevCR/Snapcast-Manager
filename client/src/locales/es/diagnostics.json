@@ -16,5 +16,6 @@
   "categoryFifoNoProducer": "FIFO Sin Productor",
   "categorySnapserverDown": "Snapserver Caído",
   "categoryPortOccupied": "Puerto Ocupado",
+  "categoryDspProblem": "Problema de DSP",
   "refresh": "Actualizar"
 }

@@ -42,6 +42,11 @@ import { CONFIG_METADATA } from '../constants/defaultConfig';
 import type { SnapServerConfig } from '../utils/snapConfigParser';
 import { logger } from '../logger';
 
+import db from '../database';
+import { camillaDspService } from './camilladsp';
+import { dspUnitName } from './dsp';
+import { activeState } from '../platform/systemd';
+
 const log = logger.child({ component: 'diagnostics' });
 
 export type DiagnosticCategory =
@@ -49,7 +54,8 @@ export type DiagnosticCategory =
   | 'orphaned-unit'
   | 'fifo-no-producer'
   | 'snapserver-down'
-  | 'port-occupied';
+  | 'port-occupied'
+  | 'dsp-problem';
 
 export type DiagnosticSeverity = 'info' | 'warning' | 'error';
 
@@ -181,8 +187,67 @@ export class DiagnosticsService {
         log.error({ err }, 'port-occupied diagnostic check failed');
         return [] as DiagnosticFinding[];
       }),
+      this.checkDsp().catch(err => {
+        log.error({ err }, 'dsp-problem diagnostic check failed');
+        return [] as DiagnosticFinding[];
+      }),
     ]);
     return results.flat();
+  }
+
+  // ---- DSP: zones with DSP on that cannot actually play through it ----
+  private async checkDsp(): Promise<DiagnosticFinding[]> {
+    const rows = db
+      .prepare(
+        `SELECT d.instance_id AS id, i.name AS name FROM dsp_settings d
+         JOIN snapclient_instances i ON i.id = d.instance_id
+         WHERE d.enabled = 1 ORDER BY i.name`,
+      )
+      .all() as { id: string; name: string }[];
+    if (rows.length === 0) return [];
+
+    const findings: DiagnosticFinding[] = [];
+    if (!(await camillaDspService.isInstalled())) {
+      findings.push({
+        id: 'dsp-binary-missing',
+        category: 'dsp-problem',
+        severity: 'error',
+        message: `DSP is on for ${rows.length} zone(s), but CamillaDSP is not installed, so those zones are silent.`,
+        repairAction: { label: 'Install CamillaDSP', kind: 'endpoint', method: 'POST', endpoint: '/api/dsp/install' },
+      });
+    }
+    if (!(await camillaDspService.isLoopbackLoaded())) {
+      findings.push({
+        id: 'dsp-loopback-not-loaded',
+        category: 'dsp-problem',
+        severity: 'error',
+        message: 'DSP zones play through the ALSA loopback, but the snd-aloop module is not loaded.',
+        repairAction: {
+          label: 'Load the loopback',
+          kind: 'manual',
+          instructions:
+            'Reboot the host, or run the CamillaDSP install again from the Client page, which loads snd-aloop when ' +
+            'install.sh has granted it.',
+        },
+      });
+    }
+    for (const row of rows) {
+      const state = await activeState(dspUnitName(row.id)).catch(() => 'unknown');
+      if (state !== 'failed') continue;
+      findings.push({
+        id: `dsp-unit-failed-${row.id}`,
+        category: 'dsp-problem',
+        severity: 'warning',
+        message: `The DSP of zone "${row.name}" has failed. Its logs are on the zone's DSP page.`,
+        repairAction: {
+          label: 'Restart DSP',
+          kind: 'endpoint',
+          method: 'POST',
+          endpoint: `/api/dsp/instances/${row.id}/restart`,
+        },
+      });
+    }
+    return findings;
   }
 
   // ---- 1. unmanaged config -- wraps pipeSources.discover() ----

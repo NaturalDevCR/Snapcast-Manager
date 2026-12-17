@@ -77,6 +77,7 @@ const CATEGORY_I18N_KEY: Record<DiagnosticCategory, string> = {
   'fifo-no-producer': 'diagnostics.categoryFifoNoProducer',
   'snapserver-down': 'diagnostics.categorySnapserverDown',
   'port-occupied': 'diagnostics.categoryPortOccupied',
+  'dsp-problem': 'diagnostics.categoryDspProblem',
 };
 
 function categoryLabel(category: DiagnosticCategory): string {

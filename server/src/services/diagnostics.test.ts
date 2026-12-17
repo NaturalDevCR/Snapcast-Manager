@@ -492,3 +492,59 @@ test('runDiagnostics(): one check throwing does not prevent the others from repo
     restore();
   }
 });
+
+// ---- DSP ----
+
+import db from '../database';
+import { camillaDspService } from './camilladsp';
+
+function seedDspZone(id: string, name: string) {
+  db.prepare('INSERT INTO snapclient_instances (id, name, host, port, soundcard) VALUES (?, ?, ?, ?, ?)').run(
+    id,
+    name,
+    '127.0.0.1',
+    1704,
+    'hw:CARD=X,DEV=0',
+  );
+  db.prepare("INSERT INTO dsp_settings (instance_id, enabled, subdevice, settings) VALUES (?, 1, 0, '{}')").run(id);
+}
+
+test('dsp-problem: nothing reported when no zone uses DSP, even without CamillaDSP', async () => {
+  const restore = stubMany([
+    stubHealthyBaseline(),
+    stubModuleFn(camillaDspService, 'isInstalled', async () => false),
+    stubModuleFn(camillaDspService, 'isLoopbackLoaded', async () => false),
+  ]);
+  try {
+    const findings = await diagnosticsService.runDiagnostics();
+    assert.equal(findings.filter(f => f.category === 'dsp-problem').length, 0);
+  } finally {
+    restore();
+  }
+});
+
+test('dsp-problem: missing binary, missing loopback and a failed DSP unit are each reported', async () => {
+  seedDspZone('dsp-zone-1', 'Kitchen');
+  const restore = stubMany([
+    stubHealthyBaseline(),
+    stubModuleFn(camillaDspService, 'isInstalled', async () => false),
+    stubModuleFn(camillaDspService, 'isLoopbackLoaded', async () => false),
+    stubModuleFn(systemdModule, 'activeState', async (unit: string) =>
+      unit === 'snapclient-manager-dsp-zone-1-dsp.service' ? 'failed' : 'active',
+    ),
+  ]);
+  try {
+    const findings = (await diagnosticsService.runDiagnostics()).filter(f => f.category === 'dsp-problem');
+    assert.deepEqual(
+      findings.map(f => f.id),
+      ['dsp-binary-missing', 'dsp-loopback-not-loaded', 'dsp-unit-failed-dsp-zone-1'],
+    );
+    assert.equal(findings[0].repairAction?.endpoint, '/api/dsp/install');
+    assert.equal(findings[2].repairAction?.endpoint, '/api/dsp/instances/dsp-zone-1/restart');
+    assert.match(findings[2].message, /Kitchen/);
+  } finally {
+    restore();
+    db.prepare("DELETE FROM dsp_settings WHERE instance_id = 'dsp-zone-1'").run();
+    db.prepare("DELETE FROM snapclient_instances WHERE id = 'dsp-zone-1'").run();
+  }
+});
