@@ -4,9 +4,10 @@
 # The DSP unit of a physical-port instance runs snapclient-launch.sh with
 # this script as its SNAPCLIENT_BIN, so the port is resolved, waited for and
 # watched exactly as for snapclient. The launcher calls it as
-# `camilladsp-run.sh -s hw:<card>,<dev>`; it fills that PCM into a copy of
-# the config (whose playback device is @OUTPUT_PCM@) in the unit's runtime
-# directory and execs CamillaDSP on the copy.
+# `camilladsp-run.sh -s <pcm>`, the port's hw:<card>,<dev> or, with an
+# output mode, snapmgr_<mode>:CARD=<card>,DEV=<dev>. It fills that PCM into
+# a copy of the config (whose playback device is @OUTPUT_PCM@) in the
+# unit's runtime directory and execs CamillaDSP on the copy.
 #
 # Environment (from the DSP unit):
 #   CAMILLA_BIN       CamillaDSP binary
@@ -22,11 +23,16 @@ die() {
 
 [ "$#" -eq 2 ] && [ "$1" = "-s" ] || die "usage: camilladsp-run.sh -s <pcm>"
 PCM=$2
+# hw:<card>,<dev>, or snapmgr_<mode>:CARD=<card>,DEV=<dev> for an output
+# mode (snapclient-launch.sh builds both from numbers it checked).
 case "$PCM" in
-  hw:*,*) ;;
+  hw:*) NUMS=${PCM#hw:} ;;
+  snapmgr_mono:CARD=*,DEV=*|snapmgr_balanced:CARD=*,DEV=*)
+    NUMS=${PCM#*:CARD=}
+    NUMS="${NUMS%%,DEV=*},${NUMS#*,DEV=}" ;;
   *) die "unexpected PCM '$PCM'" ;;
 esac
-case "${PCM#hw:}" in
+case "$NUMS" in
   *[!0-9,]*|,*|*,|*,*,*) die "unexpected PCM '$PCM'" ;;
 esac
 

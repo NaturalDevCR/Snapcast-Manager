@@ -117,10 +117,12 @@ test('port moves while running: CamillaDSP is stopped so systemd restarts it on 
   }
 });
 
-test('camilladsp-run.sh refuses anything but a plain hw:<card>,<dev>', async () => {
+test('camilladsp-run.sh refuses anything but hw:<card>,<dev> or a mode device on numbers', async () => {
   const s = sandbox();
   try {
-    for (const args of [[], ['-s'], ['-s', 'default'], ['-s', 'hw:1,0;rm'], ['-s', 'hw:1/0,0'], ['-x', 'hw:1,0']]) {
+    const bad = [[], ['-s'], ['-s', 'default'], ['-s', 'hw:1,0;rm'], ['-s', 'hw:1/0,0'], ['-x', 'hw:1,0'],
+      ['-s', 'snapmgr_mono:CARD=A,DEV=0'], ['-s', 'snapmgr_other:CARD=1,DEV=0'], ['-s', 'snapmgr_mono:CARD=1,DEV=0/x']];
+    for (const args of bad) {
       const child = spawn('sh', [RUNNER, ...args], {
         env: { PATH: process.env.PATH, CAMILLA_BIN: s.fakeBin, CAMILLA_TEMPLATE: s.template, RUNTIME_DIRECTORY: s.runDir },
       });
@@ -128,6 +130,20 @@ test('camilladsp-run.sh refuses anything but a plain hw:<card>,<dev>', async () 
       assert.equal(code, 1, `args ${JSON.stringify(args)}`);
     }
     assert.equal(existsSync(s.argsFile), false);
+  } finally {
+    cleanup(s);
+  }
+});
+
+test('output mode: CamillaDSP plays through the mode device on the resolved card', async () => {
+  const s = sandbox();
+  try {
+    s.alsa.addCard({ number: 4, ...DAC }).link(USB, 4);
+    const run = start(s, { SNAPCLIENT_OUTPUT_MODE: 'balanced' });
+    await waitFor(() => existsSync(s.seenConfig) && readFileSync(s.seenConfig, 'utf8').length > 0);
+    assert.match(readFileSync(s.seenConfig, 'utf8'), /"device":"snapmgr_balanced:CARD=4,DEV=0"/);
+    run.child.kill('SIGTERM');
+    await run.done;
   } finally {
     cleanup(s);
   }

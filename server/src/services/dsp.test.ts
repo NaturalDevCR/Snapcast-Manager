@@ -432,3 +432,19 @@ test('physical port: moving the zone to another port rewrites and restarts the D
   assert.match(files[`/etc/systemd/system/${dspUnitName(inst.id)}`], /SNAPCLIENT_OUTPUT_PATH=platform-xhci-hcd\.0-usb-0:9\.9:1\.0/);
   assert.deepEqual(controls(), [`${dspUnitName(inst.id)} restart`]);
 });
+
+test('output mode: CamillaDSP plays through the mode device; snapclient stays plain stereo', async () => {
+  const inst = await newInstance('hw:CARD=DAC,DEV=0');
+  db.prepare("UPDATE snapclient_instances SET output_mode = 'mono' WHERE id = ?").run(inst.id);
+  await dspService.update(inst.id, { enabled: true, settings: settings() });
+  assert.match(files[`/etc/snapclient-manager/dsp/${inst.id}.yml`], /"device":\s*"snapmgr_mono:CARD=DAC,DEV=0"/);
+  assert.match(envOf(inst.id), /-s hw:CARD=Loopback,DEV=1,SUBDEV=\d+ /);
+  assert.doesNotMatch(envOf(inst.id), /snapmgr_/);
+});
+
+test('output mode on a physical port reaches the DSP unit', async () => {
+  const inst = await newPhysicalInstance();
+  db.prepare("UPDATE snapclient_instances SET output_mode = 'balanced' WHERE id = ?").run(inst.id);
+  await dspService.update(inst.id, { enabled: true, settings: settings() });
+  assert.match(files[`/etc/systemd/system/${dspUnitName(inst.id)}`], /^Environment="SNAPCLIENT_OUTPUT_MODE=balanced"$/m);
+});

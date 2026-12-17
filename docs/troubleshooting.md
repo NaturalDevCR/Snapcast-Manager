@@ -438,6 +438,10 @@ DSP problems also show up in **Diagnostics** under *DSP Problem*.
   choose the *Safe (2048)* latency profile. The extra latency is passed to
   snapclient automatically; if this output still sounds early or late next
   to the others, adjust *Latency offset*.
+- **Mono or balanced output with DSP.** snapclient plays plain stereo into
+  the loopback and CamillaDSP plays through the output mode's ALSA device,
+  so the mode still applies after the EQ. Leave the DSP's own *Channel
+  mode* on *Stereo* unless you want both.
 - **Output bound to a physical port.** With DSP on, CamillaDSP (not
   snapclient) opens the port. Its unit resolves the port to `hw:N,D` on
   every start through the same launcher as snapclient, waits for a missing

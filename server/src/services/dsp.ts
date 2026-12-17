@@ -28,7 +28,7 @@ import {
 import { installPrivilegedFile, readTextFile } from '../platform/files';
 import { UNPRIVILEGED_GROUP, UNPRIVILEGED_USER } from '../platform/unitFile';
 import { snapclientInstanceService, buildEnvContent, envFilePath, isPhysical } from './snapclientInstances';
-import { LAUNCHER_PATH } from './snapclientOutputs';
+import { LAUNCHER_PATH, pcmForMode } from './snapclientOutputs';
 import { camillaDspService } from './camilladsp';
 import { buildCamillaConfig, serializeCamillaConfig, dspLatencyMs, dspPort } from '../dsp/config';
 import { computeResponse, autoPreampDb } from '../dsp/response';
@@ -75,7 +75,7 @@ function dspConfigPath(id: string): string {
 
 type Instance = NonNullable<ReturnType<typeof snapclientInstanceService.getInstance>>;
 
-type UnitInstance = Pick<Instance, 'id' | 'name'> & Partial<Pick<Instance, 'outputPath' | 'outputDev'>>;
+type UnitInstance = Pick<Instance, 'id' | 'name'> & Partial<Pick<Instance, 'outputPath' | 'outputDev' | 'outputMode'>>;
 
 export function buildDspServiceContent(instance: UnitInstance, subdevice: number, binary: string): string {
   const camillaOpts = `-p ${dspPort(subdevice)} -a 127.0.0.1 -s /var/lib/${STATE_DIR_NAME}/${instance.id}.yml -l warn`;
@@ -89,6 +89,7 @@ export function buildDspServiceContent(instance: UnitInstance, subdevice: number
 RuntimeDirectoryPreserve=yes
 Environment="SNAPCLIENT_OUTPUT_PATH=${instance.outputPath}"
 Environment="SNAPCLIENT_OUTPUT_DEV=${instance.outputDev}"
+Environment="SNAPCLIENT_OUTPUT_MODE=${instance.outputMode ?? 'stereo'}"
 Environment="SNAPCLIENT_OPTS="
 Environment="SNAPCLIENT_BIN=${CAMILLA_RUN_PATH}"
 Environment="CAMILLA_BIN=${binary}"
@@ -130,11 +131,17 @@ WantedBy=multi-user.target
 }
 
 /**
- * The config as stored. `checkDevice` replaces the placeholder for
- * `camilladsp --check`, with the PCM the port had when it was saved.
+ * The config as stored. CamillaDSP plays through the instance's output mode
+ * (mono/balanced are ALSA devices around the card), since snapclient itself
+ * plays plain stereo into the loopback. `checkDevice` replaces the
+ * placeholder for `camilladsp --check`, with the PCM the port had when it
+ * was saved.
  */
 function configText(instance: Instance, settings: DspSettings, subdevice: number, checkDevice = false): string {
-  const playbackDevice = isPhysical(instance) && !checkDevice ? OUTPUT_PCM_PLACEHOLDER : instance.soundcard;
+  const playbackDevice =
+    isPhysical(instance) && !checkDevice
+      ? OUTPUT_PCM_PLACEHOLDER
+      : (pcmForMode(instance.soundcard, instance.outputMode) ?? instance.soundcard);
   return serializeCamillaConfig(buildCamillaConfig(settings, { subdevice, playbackDevice, title: instance.name }));
 }
 
