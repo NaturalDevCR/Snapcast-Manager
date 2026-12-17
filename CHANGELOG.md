@@ -8,6 +8,42 @@ each `release.yml` run (see .github/workflows/release.yml) -- do not hand
 edit entries below; amend the source commit message instead and
 regenerate.
 
+## [0.9.0] - 2026-12-17
+
+### 🚀 Features
+
+- *(dsp)* Add DSP types and tables
+- *(dsp)* Compute frequency response and auto preamp
+- *(dsp)* Generate CamillaDSP config
+- *(dsp)* Import REW filter files
+- *(dsp)* Validate DSP settings
+- *(dsp)* Talk to CamillaDSP over WebSocket
+- *(dsp)* Install CamillaDSP and the loopback module
+- *(dsp)* Route snapclient instances through CamillaDSP
+- *(dsp)* Expose the DSP API
+- *(diagnostics)* Report DSP problems
+- *(client)* Add the DSP editor and CamillaDSP controls
+- *(dsp)* Resolve physical output ports for CamillaDSP on every start
+- *(dsp)* Apply the output mode after CamillaDSP
+
+### 🐛 Bug Fixes
+
+- *(client)* Tidy the DSP editor layout after a browser check
+- *(dsp)* Leave DSP off when its unit fails to start; document DSP
+- *(release)* Ship camilladsp-run.sh in the release package
+
+### 📚 Documentation
+
+- Add CamillaDSP integration design
+- Add CamillaDSP implementation plan
+
+### 🚜 Refactor
+
+- *(dsp)* Type GitHub release assets without any
+
+### 🧪 Testing
+
+- *(integration)* Count migrations from the source
 ## [0.8.0] - 2026-12-12
 
 ### 🚀 Features
