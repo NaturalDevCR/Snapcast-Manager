@@ -248,8 +248,8 @@ async function installDsp() {
     await dspStore.install();
     uiStore.showToast(t('dsp.installed'), 'success');
     await instanceStore.fetchInstances();
-  } catch (err: any) {
-    uiStore.showToast(t('dsp.installFailed') + err.message, 'error');
+  } catch (err) {
+    uiStore.showToast(t('dsp.installFailed') + (err as Error).message, 'error');
   }
 }
 
@@ -257,8 +257,8 @@ async function removeDsp() {
   try {
     await dspStore.uninstall();
     uiStore.showToast(t('dsp.removed'), 'success');
-  } catch (err: any) {
-    uiStore.showToast(t('clientDashboard.failedToast') + err.message, 'error');
+  } catch (err) {
+    uiStore.showToast(t('clientDashboard.failedToast') + (err as Error).message, 'error');
   }
 }
 

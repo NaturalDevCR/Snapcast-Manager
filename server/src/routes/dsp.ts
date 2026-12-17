@@ -41,8 +41,8 @@ function startJob(res: Response, label: string, task: () => Promise<string>): vo
   try {
     const job = jobService.start(label, task);
     res.status(202).json({ jobId: job.id, label: job.label });
-  } catch (err: any) {
-    res.status(409).json({ error: err.message });
+  } catch (err) {
+    res.status(409).json({ error: err instanceof Error ? err.message : String(err) });
   }
 }
 

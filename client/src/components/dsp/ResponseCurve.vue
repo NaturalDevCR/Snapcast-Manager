@@ -38,9 +38,11 @@ const emit = defineEmits<{
 const W = 800;
 const H = 260;
 const PAD_L = 34;
+const PAD_R = 16;
+const PAD_T = 8;
 const PAD_B = 20;
-const PW = W - PAD_L;
-const PH = H - PAD_B;
+const PW = W - PAD_L - PAD_R;
+const PH = H - PAD_T - PAD_B;
 
 const range = computed(() =>
   plotRange([...props.points.map(p => p.db), ...props.bands.filter(b => b.enabled && bandHasGain(b.type)).map(b => b.gain)]),
@@ -54,7 +56,7 @@ const dbGrid = computed(() => {
 });
 
 const x = (f: number) => PAD_L + freqToX(f, PW);
-const y = (db: number) => dbToY(db, range.value, PH);
+const y = (db: number) => PAD_T + dbToY(db, range.value, PH);
 
 const curvePath = computed(() =>
   props.points.map((p, i) => `${i === 0 ? 'M' : 'L'}${x(p.f).toFixed(1)},${y(p.db).toFixed(1)}`).join(' '),
@@ -88,7 +90,7 @@ function toPlot(ev: PointerEvent): { px: number; py: number } | null {
   if (rect.width === 0 || rect.height === 0) return null;
   return {
     px: ((ev.clientX - rect.left) / rect.width) * W - PAD_L,
-    py: ((ev.clientY - rect.top) / rect.height) * H,
+    py: ((ev.clientY - rect.top) / rect.height) * H - PAD_T,
   };
 }
 
@@ -148,8 +150,8 @@ function handleLabel(h: { band: EqBand; n: number }): string {
   >
     <!-- grid -->
     <g class="text-line" stroke="currentColor" stroke-width="1">
-      <line v-for="g in FREQ_GRID" :key="`f${g.f}`" :x1="x(g.f)" :x2="x(g.f)" y1="0" :y2="PH" :stroke-opacity="g.label ? 0.9 : 0.4" />
-      <line v-for="d in dbGrid" :key="`d${d}`" :x1="PAD_L" :x2="W" :y1="y(d)" :y2="y(d)" :stroke-opacity="d === 0 ? 1 : 0.5" />
+      <line v-for="g in FREQ_GRID" :key="`f${g.f}`" :x1="x(g.f)" :x2="x(g.f)" y1="PAD_T" :y2="PAD_T + PH" :stroke-opacity="g.label ? 0.9 : 0.4" />
+      <line v-for="d in dbGrid" :key="`d${d}`" :x1="PAD_L" :x2="PAD_L + PW" :y1="y(d)" :y2="y(d)" :stroke-opacity="d === 0 ? 1 : 0.5" />
     </g>
     <g class="fill-text-muted" font-size="10">
       <text v-for="g in FREQ_GRID.filter(g => g.label)" :key="`fl${g.f}`" :x="x(g.f)" :y="H - 6" text-anchor="middle">{{ g.label }}</text>
@@ -179,11 +181,11 @@ function handleLabel(h: { band: EqBand; n: number }): string {
       @keydown="onKey($event, h.band)"
       @focus="emit('select', h.band.id)"
     >
-      <circle :cx="h.cx" :cy="h.cy" r="16" fill="transparent" />
+      <circle :cx="h.cx" :cy="h.cy" r="22" fill="transparent" />
       <circle
         :cx="h.cx"
         :cy="h.cy"
-        r="9"
+        r="10"
         stroke-width="2"
         class="stroke-white group-focus-visible:stroke-brand-primary"
         :class="h.band.id === selectedId ? 'fill-brand-primary' : 'fill-brand-primary/60'"

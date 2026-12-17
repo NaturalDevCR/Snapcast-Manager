@@ -56,6 +56,7 @@ const snapshot = ref('');
 const saving = ref(false);
 
 const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
+const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const current = () => JSON.stringify({ enabled: enabled.value, settings: settings.value });
 const dirty = computed(() => settings.value !== null && current() !== snapshot.value);
 
@@ -72,8 +73,8 @@ async function load() {
   try {
     const [v] = await Promise.all([dsp.fetchInstance(id.value), dsp.fetchStatus(), dsp.fetchPresets().catch(() => [])]);
     adopt(v);
-  } catch (err: any) {
-    loadError.value = err.message;
+  } catch (err) {
+    loadError.value = errText(err);
   } finally {
     loading.value = false;
   }
@@ -86,8 +87,8 @@ async function save() {
     adopt(await dsp.saveInstance(id.value, { enabled: enabled.value, settings: settings.value }));
     ui.showToast(t('dsp.saved'), 'success');
     void dsp.fetchStatus();
-  } catch (err: any) {
-    ui.showToast(t('dsp.saveFailed') + err.message, 'error', 8000);
+  } catch (err) {
+    ui.showToast(t('dsp.saveFailed') + errText(err), 'error', 8000);
   } finally {
     saving.value = false;
   }
@@ -230,7 +231,7 @@ function onVolume(ev: Event) {
   volumeTouched = Date.now();
   if (volumeTimer) clearTimeout(volumeTimer);
   volumeTimer = setTimeout(() => {
-    dsp.setVolume(id.value, volume.value).catch(err => ui.showToast(err.message, 'error'));
+    dsp.setVolume(id.value, volume.value).catch(err => ui.showToast(errText(err), 'error'));
   }, 120);
 }
 
@@ -239,8 +240,8 @@ async function toggleMute() {
   try {
     await dsp.setMute(id.value, next);
     if (live.value) live.value.mute = next;
-  } catch (err: any) {
-    ui.showToast(err.message, 'error');
+  } catch (err) {
+    ui.showToast(errText(err), 'error');
   }
 }
 
@@ -257,8 +258,8 @@ async function restart() {
     ui.showToast(t('dsp.restarted'), 'success');
     view.value = await dsp.fetchInstance(id.value);
     void startLive();
-  } catch (err: any) {
-    ui.showToast(err.message, 'error');
+  } catch (err) {
+    ui.showToast(errText(err), 'error');
   } finally {
     restarting.value = false;
   }
@@ -271,8 +272,8 @@ async function toggleLogs() {
   }
   try {
     logs.value = await dsp.fetchLogs(id.value);
-  } catch (err: any) {
-    ui.showToast(err.message, 'error');
+  } catch (err) {
+    ui.showToast(errText(err), 'error');
   }
 }
 
@@ -317,8 +318,8 @@ async function savePreset() {
     presetId.value = preset.id;
     showSavePreset.value = false;
     ui.showToast(t('dsp.presetSaved', { name }), 'success');
-  } catch (err: any) {
-    ui.showToast(t('dsp.presetFailed') + err.message, 'error');
+  } catch (err) {
+    ui.showToast(t('dsp.presetFailed') + errText(err), 'error');
   }
 }
 
@@ -329,8 +330,8 @@ async function deletePreset() {
     presetId.value = null;
     showDeletePreset.value = false;
     ui.showToast(t('dsp.presetDeleted'), 'success');
-  } catch (err: any) {
-    ui.showToast(t('dsp.presetFailed') + err.message, 'error');
+  } catch (err) {
+    ui.showToast(t('dsp.presetFailed') + errText(err), 'error');
   }
 }
 
@@ -358,8 +359,8 @@ async function runImport() {
     importText.value = '';
     ui.showToast(t('dsp.imported', { count: r.bands.length }), 'success');
     if (r.warnings.length) ui.showToast(t('dsp.importWarnings', { list: r.warnings.slice(0, 3).join('; ') }), 'warning', 10000);
-  } catch (err: any) {
-    ui.showToast(t('dsp.importFailed') + err.message, 'error');
+  } catch (err) {
+    ui.showToast(t('dsp.importFailed') + errText(err), 'error');
   } finally {
     importing.value = false;
   }
@@ -388,7 +389,10 @@ onBeforeUnmount(() => {
   if (volumeTimer) clearTimeout(volumeTimer);
 });
 
-const fmtDb = (v: number) => (v > 0 ? `+${v}` : `${v}`);
+const fmtDb = (v: number) => {
+  const r = Math.round(v * 10) / 10;
+  return r > 0 ? `+${r}` : `${r}`;
+};
 </script>
 
 <template>
@@ -425,12 +429,9 @@ const fmtDb = (v: number) => (v > 0 ? `+${v}` : `${v}`);
         <div class="grid gap-6 lg:grid-cols-2">
           <Card :title="t('dsp.statusSection')">
             <div class="space-y-4">
-              <div class="flex items-start justify-between gap-4">
-                <div>
-                  <p class="text-sm font-medium text-text-main">{{ t('dsp.enable') }}</p>
-                  <p class="text-xs text-text-muted">{{ t('dsp.enableHint') }}</p>
-                </div>
+              <div>
                 <Toggle v-model="enabled" :label="t('dsp.enable')" data-testid="dsp-enable" />
+                <p class="mt-1 text-xs text-text-muted">{{ t('dsp.enableHint') }}</p>
               </div>
               <dl class="grid grid-cols-2 gap-3 text-sm">
                 <div>
@@ -453,24 +454,28 @@ const fmtDb = (v: number) => (v > 0 ? `+${v}` : `${v}`);
           <Card :title="t('dsp.liveSection')">
             <p v-if="!view.enabled" class="text-sm text-text-muted">{{ t('dsp.liveOffHint') }}</p>
             <div v-else class="space-y-4" data-testid="dsp-live">
-              <div class="flex items-center gap-3">
-                <label for="dsp-volume" class="text-[10px] font-semibold text-text-muted uppercase tracking-wider w-24">{{ t('dsp.volume') }}</label>
-                <input
-                  id="dsp-volume"
-                  type="range"
-                  min="-60"
-                  max="0"
-                  step="0.5"
-                  :value="volume"
-                  class="flex-1 accent-brand-primary"
-                  :disabled="!live?.running"
-                  @input="onVolume"
-                />
-                <span class="w-16 text-right font-mono text-xs tabular-nums">{{ t('dsp.volumeValue', { db: volume.toFixed(1) }) }}</span>
-                <Button variant="subtle" size="sm" :disabled="!live?.running" :aria-pressed="!!live?.mute" @click="toggleMute">
-                  <span class="material-symbols-outlined text-[1rem]" aria-hidden="true">{{ live?.mute ? 'volume_off' : 'volume_up' }}</span>
-                  {{ live?.mute ? t('dsp.unmute') : t('dsp.mute') }}
-                </Button>
+              <div class="space-y-1.5">
+                <div class="flex items-center justify-between">
+                  <label for="dsp-volume" class="text-[10px] font-semibold text-text-muted uppercase tracking-wider">{{ t('dsp.volume') }}</label>
+                  <span class="font-mono text-xs tabular-nums">{{ t('dsp.volumeValue', { db: volume.toFixed(1) }) }}</span>
+                </div>
+                <div class="flex items-center gap-3">
+                  <input
+                    id="dsp-volume"
+                    type="range"
+                    min="-60"
+                    max="0"
+                    step="0.5"
+                    :value="volume"
+                    class="min-w-0 flex-1 accent-brand-primary"
+                    :disabled="!live?.running"
+                    @input="onVolume"
+                  />
+                  <Button variant="subtle" size="sm" :disabled="!live?.running" :aria-pressed="!!live?.mute" @click="toggleMute">
+                    <span class="material-symbols-outlined text-[1rem]" aria-hidden="true">{{ live?.mute ? 'volume_off' : 'volume_up' }}</span>
+                    {{ live?.mute ? t('dsp.unmute') : t('dsp.mute') }}
+                  </Button>
+                </div>
               </div>
               <div class="grid gap-4 sm:grid-cols-2">
                 <LevelMeter :label="t('dsp.input')" :peak="levels?.capturePeak ?? []" :rms="levels?.captureRms ?? []" :channel-labels="[t('dsp.left'), t('dsp.right')]" />
@@ -513,36 +518,38 @@ const fmtDb = (v: number) => (v > 0 ? `+${v}` : `${v}`);
 
         <!-- EQ table -->
         <Card :title="t('dsp.eqSection')">
-          <template #action>
+          <div class="mb-3 flex flex-wrap justify-end gap-2">
             <Button variant="subtle" size="sm" @click="showImport = true">{{ t('dsp.importRew') }}</Button>
             <Button size="sm" :disabled="settings.eq.length >= MAX_BANDS" data-testid="add-band" @click="addBand">{{ t('dsp.addBand') }}</Button>
-          </template>
+          </div>
           <p v-if="settings.eq.length === 0" class="text-sm text-text-muted">{{ t('dsp.eqEmpty') }}</p>
           <div v-else class="space-y-2">
             <div
               v-for="(band, i) in settings.eq"
               :key="band.id"
-              class="grid grid-cols-2 gap-2 rounded-xl border p-2 sm:grid-cols-[2rem_3rem_minmax(8rem,1.4fr)_1fr_1fr_1fr_2.5rem] sm:items-end"
+              class="grid grid-cols-[auto_1fr_auto] items-end gap-2 rounded-xl border p-2 sm:grid-cols-[5.5rem_minmax(8rem,1.4fr)_1fr_1fr_1fr_2.5rem]"
               :class="band.id === selectedBand ? 'border-brand-primary/50 bg-brand-primary/5' : 'border-line'"
               data-testid="eq-row"
               @focusin="selectedBand = band.id"
             >
-              <span class="self-center text-center text-xs font-bold text-text-muted">{{ i + 1 }}</span>
-              <div class="self-center"><Toggle v-model="band.enabled" :label="`${t('dsp.bandEnabled')} ${i + 1}`" /></div>
-              <div class="col-span-2 sm:col-span-1">
-                <Select v-model="band.type" :options="bandTypeOptions" />
+              <div class="flex items-center gap-2 self-center">
+                <span class="w-4 text-center text-xs font-bold text-text-muted">{{ i + 1 }}</span>
+                <Toggle v-model="band.enabled" :label="`${t('dsp.bandEnabled')} ${i + 1}`" class="[&>span:last-child]:sr-only" />
               </div>
-              <NumField v-model="band.freq" :label="t('dsp.bandFreq')" :min="10" :max="Math.min(20000, nyquist - 1)" :step="1" />
-              <NumField v-model="band.gain" :label="t('dsp.bandGain')" :min="-24" :max="24" :step="0.1" :disabled="!bandHasGain(band.type)" />
-              <NumField v-model="band.q" :label="t('dsp.bandQ')" :min="0.1" :max="20" :step="0.01" />
+              <Select v-model="band.type" :options="bandTypeOptions" />
               <button
                 type="button"
-                class="self-center justify-self-end rounded-lg p-1.5 text-text-muted hover:bg-danger/10 hover:text-danger"
+                class="self-center justify-self-end rounded-lg p-1.5 text-text-muted hover:bg-danger/10 hover:text-danger sm:order-last"
                 :aria-label="t('dsp.removeBand', { n: i + 1 })"
                 @click="removeBand(band.id)"
               >
                 <span class="material-symbols-outlined text-[1.1rem]" aria-hidden="true">delete</span>
               </button>
+              <div class="col-span-3 grid grid-cols-3 gap-2 sm:contents">
+                <NumField v-model="band.freq" :label="t('dsp.bandFreq')" :min="10" :max="Math.min(20000, nyquist - 1)" :step="1" />
+                <NumField v-model="band.gain" :label="t('dsp.bandGain')" :min="-24" :max="24" :step="0.1" :disabled="!bandHasGain(band.type)" />
+                <NumField v-model="band.q" :label="t('dsp.bandQ')" :min="0.1" :max="20" :step="0.01" />
+              </div>
             </div>
             <div class="flex justify-between pt-1 text-xs text-text-muted">
               <span>{{ t('dsp.maxBands', { max: MAX_BANDS }) }}</span>
@@ -566,8 +573,8 @@ const fmtDb = (v: number) => (v > 0 ? `+${v}` : `${v}`);
                   <NumField v-model="ch.delayMs" :label="t('dsp.delay')" :min="0" :max="500" :step="0.01" />
                 </div>
                 <div class="flex flex-wrap gap-x-6 gap-y-2 text-sm">
-                  <label class="flex items-center gap-2"><Toggle v-model="ch.invert" :label="t('dsp.invert')" />{{ t('dsp.invert') }}</label>
-                  <label class="flex items-center gap-2"><Toggle v-model="ch.mute" :label="t('dsp.channelMute')" />{{ t('dsp.channelMute') }}</label>
+                  <Toggle v-model="ch.invert" :label="t('dsp.invert')" />
+                  <Toggle v-model="ch.mute" :label="t('dsp.channelMute')" />
                 </div>
               </div>
             </div>
@@ -583,10 +590,7 @@ const fmtDb = (v: number) => (v > 0 ? `+${v}` : `${v}`);
                 <Button variant="subtle" size="sm" @click="applyTemplate('sat')">{{ t('dsp.templateSat') }}</Button>
               </div>
               <div v-for="side in (['highpass', 'lowpass'] as const)" :key="side" class="rounded-xl border border-line p-3 space-y-3">
-                <label class="flex items-center justify-between text-sm font-medium">
-                  {{ side === 'highpass' ? t('dsp.highpass') : t('dsp.lowpass') }}
-                  <Toggle v-model="settings.crossover[side].enabled" :label="side === 'highpass' ? t('dsp.highpass') : t('dsp.lowpass')" />
-                </label>
+                <Toggle v-model="settings.crossover[side].enabled" :label="side === 'highpass' ? t('dsp.highpass') : t('dsp.lowpass')" />
                 <div class="grid grid-cols-2 gap-3">
                   <NumField
                     v-model="settings.crossover[side].freq"
@@ -613,29 +617,22 @@ const fmtDb = (v: number) => (v > 0 ? `+${v}` : `${v}`);
           <!-- preamp + limiter -->
           <Card :title="t('dsp.gainSection')">
             <div class="space-y-4">
-              <label class="flex items-start justify-between gap-4">
-                <span>
-                  <span class="block text-sm font-medium">{{ t('dsp.preampAuto') }}</span>
-                  <span class="block text-xs text-text-muted">{{ t('dsp.preampAutoHint', { db: fmtDb(autoPreamp) }) }}</span>
-                </span>
+              <div>
                 <Toggle
                   :model-value="settings.preampMode === 'auto'"
                   :label="t('dsp.preampAuto')"
                   @update:model-value="settings.preampMode = $event ? 'auto' : 'manual'"
                 />
-              </label>
+                <p class="mt-1 text-xs text-text-muted">{{ t('dsp.preampAutoHint', { db: fmtDb(autoPreamp) }) }}</p>
+              </div>
               <NumField v-if="settings.preampMode === 'manual'" v-model="settings.preampDb" :label="t('dsp.preampValue')" :min="-40" :max="12" :step="0.1" />
               <div class="rounded-xl border border-line p-3 space-y-3">
-                <label class="flex items-center justify-between text-sm font-medium">
-                  {{ t('dsp.limiter') }}
-                  <Toggle v-model="settings.limiter.enabled" :label="t('dsp.limiter')" />
-                </label>
+                <Toggle v-model="settings.limiter.enabled" :label="t('dsp.limiter')" />
                 <div class="grid grid-cols-2 gap-3 items-end">
                   <NumField v-model="settings.limiter.clipLimitDb" :label="t('dsp.clipLimit')" :min="-20" :max="0" :step="0.1" :disabled="!settings.limiter.enabled" />
-                  <label class="flex items-center gap-2 text-sm pb-2">
+                  <div class="pb-2">
                     <Toggle v-model="settings.limiter.softClip" :label="t('dsp.softClip')" :disabled="!settings.limiter.enabled" />
-                    {{ t('dsp.softClip') }}
-                  </label>
+                  </div>
                 </div>
               </div>
             </div>
@@ -685,7 +682,7 @@ const fmtDb = (v: number) => (v > 0 ? `+${v}` : `${v}`);
 
         <!-- save bar -->
         <div
-          class="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-brand-surface/95 backdrop-blur px-4 py-3 transition-transform lg:pl-64"
+          class="fixed bottom-0 left-0 right-0 z-20 border-t border-line bg-brand-surface/95 backdrop-blur px-4 sm:px-8 py-3 transition-transform lg:left-64"
           :class="dirty ? 'translate-y-0' : 'translate-y-full'"
           :aria-hidden="!dirty"
         >

@@ -7,7 +7,10 @@ class FakeSource implements LevelSource {
   listeners: Record<string, (e: MessageEvent) => void> = {};
   onerror: ((this: unknown, ev: Event) => unknown) | null = null;
   closed = false;
-  constructor(public url: string) {}
+  url: string;
+  constructor(url: string) {
+    this.url = url;
+  }
   addEventListener(type: string, l: (e: MessageEvent) => void) {
     this.listeners[type] = l;
   }
