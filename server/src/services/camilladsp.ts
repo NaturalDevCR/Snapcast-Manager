@@ -85,9 +85,13 @@ export function selectV4Release(releases: unknown): CamillaRelease | null {
     const semver = parseSemver(r.tag_name);
     if (!semver || semver[0] !== SUPPORTED_MAJOR) continue;
     if (best && compareSemver(semver, best.semver) <= 0) continue;
-    const assets = (Array.isArray(r.assets) ? r.assets : [])
-      .filter((a: any) => typeof a?.name === 'string' && typeof a?.browser_download_url === 'string')
-      .map((a: any) => ({ name: a.name, url: a.browser_download_url, digest: typeof a.digest === 'string' ? a.digest : null }));
+    type GithubAsset = { name: string; browser_download_url: string; digest?: unknown };
+    const assets = (Array.isArray(r.assets) ? (r.assets as unknown[]) : [])
+      .filter((a): a is GithubAsset => {
+        const asset = a as Partial<GithubAsset> | null;
+        return typeof asset?.name === 'string' && typeof asset?.browser_download_url === 'string';
+      })
+      .map(a => ({ name: a.name, url: a.browser_download_url, digest: typeof a.digest === 'string' ? a.digest : null }));
     best = { semver, release: { tag: r.tag_name, version: semver.join('.'), assets } };
   }
   return best?.release ?? null;
