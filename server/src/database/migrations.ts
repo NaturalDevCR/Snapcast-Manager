@@ -308,6 +308,33 @@ export const migrations: Migration[] = [
       }
     },
   },
+  {
+    version: 10,
+    name: 'CamillaDSP settings and presets',
+    // New feature, no old-code equivalent. `subdevice` is the snd-aloop
+    // substream an enabled DSP owns (NULL while disabled; UNIQUE so two
+    // instances can never share one). `settings` holds the JSON DspSettings
+    // from shared/dsp.ts. Rows are removed by services/dsp.ts when the
+    // instance is deleted: this app does not turn on SQLite foreign keys.
+    isApplied: db => tableExists(db, 'dsp_settings') && tableExists(db, 'dsp_presets'),
+    up: db => {
+      db.exec(`
+        CREATE TABLE dsp_settings (
+          instance_id TEXT PRIMARY KEY,
+          enabled INTEGER NOT NULL DEFAULT 0,
+          subdevice INTEGER UNIQUE,
+          settings TEXT NOT NULL,
+          updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE TABLE dsp_presets (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL UNIQUE,
+          settings TEXT NOT NULL,
+          created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        );
+      `);
+    },
+  },
 ];
 
 /**

@@ -341,3 +341,45 @@ test('migration 9 gives existing instances empty notes and stereo output', () =>
   assert.equal(migrations.find(m => m.version === 9)!.isApplied(db), true);
   db.close();
 });
+
+// ─── migration 10 (CamillaDSP settings and presets) ─────────────────────────
+
+test('migration 10: creates dsp_settings and dsp_presets with the expected columns', () => {
+  const db = new Database(':memory:');
+  runMigrations(db, migrations);
+
+  const settingsCols = (db.prepare('PRAGMA table_info(dsp_settings)').all() as { name: string }[]).map(c => c.name);
+  assert.deepEqual(settingsCols, ['instance_id', 'enabled', 'subdevice', 'settings', 'updated_at']);
+  const presetCols = (db.prepare('PRAGMA table_info(dsp_presets)').all() as { name: string }[]).map(c => c.name);
+  assert.deepEqual(presetCols, ['id', 'name', 'settings', 'created_at']);
+
+  db.close();
+});
+
+test('migration 10: subdevice is unique but several rows may have NULL', () => {
+  const db = new Database(':memory:');
+  runMigrations(db, migrations);
+
+  const insert = db.prepare('INSERT INTO dsp_settings (instance_id, subdevice, settings) VALUES (?, ?, ?)');
+  insert.run('a', null, '{}');
+  insert.run('b', null, '{}');
+  insert.run('c', 0, '{}');
+  assert.throws(() => insert.run('d', 0, '{}'), /UNIQUE/);
+  const row = db.prepare('SELECT enabled FROM dsp_settings WHERE instance_id = ?').get('a') as any;
+  assert.equal(row.enabled, 0);
+
+  db.close();
+});
+
+test('migration 10: preset names are unique', () => {
+  const db = new Database(':memory:');
+  runMigrations(db, migrations);
+
+  const insert = db.prepare('INSERT INTO dsp_presets (id, name, settings) VALUES (?, ?, ?)');
+  insert.run('1', 'Living room', '{}');
+  assert.throws(() => insert.run('2', 'Living room', '{}'), /UNIQUE/);
+
+  const migration = migrations.find(m => m.version === 10)!;
+  assert.equal(migration.isApplied(db), true);
+  db.close();
+});
