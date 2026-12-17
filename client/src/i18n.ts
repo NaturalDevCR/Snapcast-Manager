@@ -31,6 +31,8 @@ import enRouting from './locales/en/routing.json';
 import esRouting from './locales/es/routing.json';
 import enMixer from './locales/en/mixer.json';
 import esMixer from './locales/es/mixer.json';
+import enDsp from './locales/en/dsp.json';
+import esDsp from './locales/es/dsp.json';
 
 export type SupportedLocale = 'en' | 'es';
 export const SUPPORTED_LOCALES: SupportedLocale[] = ['en', 'es'];
@@ -50,8 +52,8 @@ export const i18n = createI18n({
   locale: initialLocale,
   fallbackLocale: 'en',
   messages: {
-    en: { common: enCommon, layout: enLayout, login: enLogin, setup: enSetup, onboarding: enOnboarding, dashboard: enDashboard, logs: enLogs, security: enSecurity, diagnostics: enDiagnostics, watchdogs: enWatchdogs, serverConfig: enServerConfig, pipeSources: enPipeSources, clientDashboard: enClientDashboard, tools: enTools, routing: enRouting, mixer: enMixer },
-    es: { common: esCommon, layout: esLayout, login: esLogin, setup: esSetup, onboarding: esOnboarding, dashboard: esDashboard, logs: esLogs, security: esSecurity, diagnostics: esDiagnostics, watchdogs: esWatchdogs, serverConfig: esServerConfig, pipeSources: esPipeSources, clientDashboard: esClientDashboard, tools: esTools, routing: esRouting, mixer: esMixer },
+    en: { common: enCommon, layout: enLayout, login: enLogin, setup: enSetup, onboarding: enOnboarding, dashboard: enDashboard, logs: enLogs, security: enSecurity, diagnostics: enDiagnostics, watchdogs: enWatchdogs, serverConfig: enServerConfig, pipeSources: enPipeSources, clientDashboard: enClientDashboard, tools: enTools, routing: enRouting, mixer: enMixer, dsp: enDsp },
+    es: { common: esCommon, layout: esLayout, login: esLogin, setup: esSetup, onboarding: esOnboarding, dashboard: esDashboard, logs: esLogs, security: esSecurity, diagnostics: esDiagnostics, watchdogs: esWatchdogs, serverConfig: esServerConfig, pipeSources: esPipeSources, clientDashboard: esClientDashboard, tools: esTools, routing: esRouting, mixer: esMixer, dsp: esDsp },
   },
 });
 

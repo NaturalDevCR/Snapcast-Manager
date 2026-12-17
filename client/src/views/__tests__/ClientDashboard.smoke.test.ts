@@ -6,6 +6,7 @@ import { mountSmokeTest } from '../../test/mountView';
 import { useSystemStore } from '../../stores/system';
 import { useSnapclientInstancesStore } from '../../stores/snapclientInstances';
 import { useUIStore } from '../../stores/ui';
+import { useDspStore } from '../../stores/dsp';
 
 describe('ClientDashboard.vue', () => {
   it('mounts without throwing', async () => {
@@ -226,5 +227,31 @@ describe('ClientDashboard.vue', () => {
 
       expect(wrapper.text()).toMatch(/deleted/i);
     });
+  });
+
+  it('shows the DSP state and an editor link on each instance once CamillaDSP is installed', async () => {
+    const wrapper = await mountSmokeTest(ClientDashboard, '/client');
+    useSystemStore().installedPackages.snapclient = true;
+    useDspStore().status = {
+      installed: true,
+      version: '4.1.3',
+      latestVersion: '4.1.3',
+      updateAvailable: false,
+      arch: 'linux-aarch64',
+      loopbackLoaded: false,
+      loopbackConfigured: true,
+      enabledCount: 1,
+      maxInstances: 8,
+    };
+    useSnapclientInstancesStore().instances = [
+      { id: 'a', name: 'Kitchen', host: '127.0.0.1', port: 1704, soundcard: 'hw:0,0', instanceNum: 0, status: 'active', dsp: { enabled: true, status: 'active' } } as any,
+      { id: 'b', name: 'Patio', host: '127.0.0.1', port: 1704, soundcard: 'hw:1,0', instanceNum: 1, status: 'active', dsp: { enabled: false, status: 'inactive' } } as any,
+    ];
+    await nextTick();
+
+    expect(wrapper.findAll('[data-testid="dsp-badge"]').map(b => b.text())).toEqual(['DSP on', 'DSP off']);
+    expect(wrapper.findAll('[data-testid="dsp-editor-link"]').map(l => l.attributes('href'))).toEqual(['/client/a/dsp', '/client/b/dsp']);
+    expect(wrapper.get('[data-testid="dsp-service-details"]').text()).toContain('ALSA loopback not loaded');
+    expect(wrapper.text()).toContain('1 of 8 instances use DSP');
   });
 });

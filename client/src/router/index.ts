@@ -92,6 +92,12 @@ const router = createRouter({
       meta: { requiresAuth: true }
     },
     {
+      path: '/client/:id/dsp',
+      name: 'dsp-editor',
+      component: () => import('../views/DspEditor.vue'),
+      meta: { requiresAuth: true }
+    },
+    {
       path: '/tools',
       name: 'tools',
       component: Tools,

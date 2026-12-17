@@ -321,6 +321,7 @@ export const useSystemStore = defineStore('system', () => {
     uninstallPackage,
     installSnapCtrl,
     updateNodeJs,
+    runJob,
     getLogs,
     fetchServerConfig,
     saveServerConfig,
