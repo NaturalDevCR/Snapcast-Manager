@@ -77,14 +77,16 @@ describe('DspEditor.vue', () => {
     expect(w.text()).toContain('Turn DSP on and save to see live levels and volume.');
   });
 
-  it('asks the server for the curve and saves edits with PUT', async () => {
+  it('draws the curve without asking the server and saves edits with PUT', async () => {
     const calls = mockApi();
     const w = await mountEditor();
+    const pathBefore = w.get('[data-testid="response-path"]').attributes('d');
+    expect(pathBefore).toMatch(/^M/);
     await w.get('[data-testid="add-band"]').trigger('click');
     await w.get('[data-testid="template-sub"]').trigger('click');
-    await new Promise(r => setTimeout(r, 150));
-    await flushPromises();
-    expect(calls.some(c => c.url === '/dsp/response')).toBe(true);
+    // Recomputed in the browser, in the same tick: no wait, no request.
+    expect(w.get('[data-testid="response-path"]').attributes('d')).not.toBe(pathBefore);
+    expect(calls.some(c => c.url === '/dsp/response')).toBe(false);
     expect(w.findAll('[data-testid="eq-row"]')).toHaveLength(2);
 
     await w.get('[data-testid="dsp-save"]').trigger('click');
@@ -93,6 +95,32 @@ describe('DspEditor.vue', () => {
     const body = JSON.parse(String(put!.opts!.body));
     expect(body.settings.eq).toHaveLength(2);
     expect(body.settings.crossover.lowpass).toEqual({ enabled: true, freq: 80, order: 4 });
+  });
+
+  it('breaks down the latency snapclient compensates, and flags channel delays', async () => {
+    mockApi();
+    vi.mocked(api.fetchApi).mockImplementation(async (url: string) => {
+      if (url === '/dsp/status') return { installed: true, enabledCount: 1, maxInstances: 8 };
+      if (url === '/dsp/presets') return { presets: [] };
+      if (url === '/dsp/instances/z1') {
+        const v = view({ enabled: true, subdevice: 0, port: 18740, latencyMs: 63, unitStatus: 'active' });
+        v.settings.latencyOffsetMs = 20;
+        v.settings.channels[1].delayMs = 5;
+        return v;
+      }
+      if (url === '/dsp/instances/z1/live') {
+        return { running: false, state: null, volumeDb: null, mute: null, processingLoad: null, clippedSamples: null };
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    const w = await mountEditor();
+    const box = w.get('[data-testid="dsp-latency-breakdown"]').text();
+    expect(box).toContain('CamillaDSP buffer43 ms');
+    expect(box).toContain('Latency offset+20 ms');
+    expect(box).toContain('snapclient compensates63 ms');
+    expect(box).toContain('Channel delay (not compensated)L 0 · R 5 ms');
+    expect(box).toContain('snapclient plays this output 63 ms early');
+    expect(w.get('[data-testid="dsp-latency"]').text()).toBe('63 ms');
   });
 
   it('points to the Client page when CamillaDSP is not installed', async () => {

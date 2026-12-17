@@ -140,9 +140,10 @@ describe('Routing.vue', () => {
     expect(selectButton, 'expected to find the zone Source <Select> trigger showing "Radio A"').toBeTruthy();
     await selectButton!.trigger('click');
 
-    const optionB = wrapper.findAll('[role="option"]').find((o) => o.text().includes('Radio B'));
+    // The list renders in headlessui's portal root, outside the wrapper.
+    const optionB = Array.from(document.body.querySelectorAll<HTMLElement>('[role="option"]')).find((o) => o.textContent?.includes('Radio B'));
     expect(optionB, 'expected a "Radio B" option in the Source <Select>').toBeTruthy();
-    await optionB!.trigger('click');
+    optionB!.click();
     await nextTick();
 
     expect(setGroupStreamSpy).toHaveBeenCalledWith('g1', 'b');

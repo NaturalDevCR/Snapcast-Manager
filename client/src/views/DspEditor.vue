@@ -22,6 +22,7 @@ import ResponseCurve from '../components/dsp/ResponseCurve.vue';
 import LevelMeter from '../components/dsp/LevelMeter.vue';
 import NumField from '../components/dsp/NumField.vue';
 import { bandHasGain } from '../components/dsp/curveMath';
+import { previewResponse } from '../components/dsp/responseMath';
 import { openLevelStream, useDspStore } from '../stores/dsp';
 import { useUIStore } from '../stores/ui';
 import type {
@@ -102,27 +103,9 @@ const notInstalled = computed(() => dsp.status !== null && !dsp.status.installed
 const nyquist = computed(() => (settings.value?.samplerate ?? 48000) / 2);
 
 // ── response preview ───────────────────────────────────────────────────
-const response = ref<ResponseResult | null>(null);
-let previewTimer: ReturnType<typeof setTimeout> | null = null;
-let previewSeq = 0;
-
-watch(
-  settings,
-  () => {
-    if (!settings.value) return;
-    if (previewTimer) clearTimeout(previewTimer);
-    previewTimer = setTimeout(async () => {
-      const seq = ++previewSeq;
-      try {
-        const r = await dsp.previewResponse(settings.value!);
-        if (seq === previewSeq) response.value = r;
-      } catch {
-        // An out-of-range value mid-edit: keep the last good curve.
-      }
-    }, 120);
-  },
-  { deep: true },
-);
+// Computed here (same math as the server) so the curve follows a dragged
+// point on every frame. The server still computes the preamp it writes.
+const response = computed<ResponseResult | null>(() => (settings.value ? previewResponse(settings.value) : null));
 
 const autoPreamp = computed(() => response.value?.autoPreampDb ?? view.value?.autoPreampDb ?? 0);
 
@@ -183,12 +166,25 @@ const chunkOptions = computed(() => [
   { value: 2048, label: t('dsp.profileSafe') },
 ]);
 
-/** Latency this draft would give, mirrors server/src/dsp/config.ts's dspLatencyMs(). */
-const draftLatency = computed(() => {
+/**
+ * Where this draft's latency comes from. `compensated` mirrors
+ * server/src/dsp/config.ts's dspLatencyMs(): the value passed to snapclient
+ * as --latency, so it plays that much earlier and the output stays in sync.
+ * Channel delays come on top and are not compensated.
+ */
+const latency = computed(() => {
   const s = settings.value;
-  if (!s) return 0;
-  return Math.max(0, Math.ceil((1000 * 2 * s.chunksize) / s.samplerate) + s.latencyOffsetMs);
+  if (!s) return { bufferMs: 0, offsetMs: 0, compensated: 0, delays: [0, 0] };
+  const bufferMs = Math.ceil((1000 * 2 * s.chunksize) / s.samplerate);
+  return {
+    bufferMs,
+    offsetMs: s.latencyOffsetMs,
+    compensated: Math.max(0, bufferMs + s.latencyOffsetMs),
+    delays: s.channels.map(c => c.delayMs),
+  };
 });
+const hasChannelDelay = computed(() => latency.value.delays.some(d => d > 0));
+const signedMs = (v: number) => (v > 0 ? `+${v}` : `${v}`);
 
 // ── live strip ─────────────────────────────────────────────────────────
 const live = ref<DspLiveState | null>(null);
@@ -385,7 +381,6 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', beforeUnload);
   stopLive();
-  if (previewTimer) clearTimeout(previewTimer);
   if (volumeTimer) clearTimeout(volumeTimer);
 });
 
@@ -440,9 +435,30 @@ const fmtDb = (v: number) => {
                 </div>
                 <div>
                   <dt class="text-[10px] font-semibold text-text-muted uppercase tracking-wider">{{ t('dsp.latency') }}</dt>
-                  <dd class="mt-1 font-mono tabular-nums" :title="t('dsp.latencyHint')">{{ t('dsp.latencyValue', { ms: enabled ? draftLatency : 0 }) }}</dd>
+                  <dd class="mt-1 font-mono tabular-nums" data-testid="dsp-latency">{{ t('dsp.latencyValue', { ms: enabled ? latency.compensated : 0 }) }}</dd>
                 </div>
               </dl>
+              <div class="rounded-lg bg-inset p-3 text-xs" data-testid="dsp-latency-breakdown">
+                <dl class="space-y-1">
+                  <div class="flex justify-between gap-3">
+                    <dt class="text-text-muted">{{ t('dsp.latencyBuffer') }}</dt>
+                    <dd class="font-mono tabular-nums">{{ t('dsp.latencyValue', { ms: latency.bufferMs }) }}</dd>
+                  </div>
+                  <div class="flex justify-between gap-3">
+                    <dt class="text-text-muted">{{ t('dsp.latencyOffsetShort') }}</dt>
+                    <dd class="font-mono tabular-nums">{{ t('dsp.latencyValue', { ms: signedMs(latency.offsetMs) }) }}</dd>
+                  </div>
+                  <div class="flex justify-between gap-3 border-t border-line pt-1 font-semibold">
+                    <dt>{{ t('dsp.latencyCompensated') }}</dt>
+                    <dd class="font-mono tabular-nums">{{ t('dsp.latencyValue', { ms: latency.compensated }) }}</dd>
+                  </div>
+                  <div v-if="hasChannelDelay" class="flex justify-between gap-3 text-warning">
+                    <dt>{{ t('dsp.latencyChannelDelay') }}</dt>
+                    <dd class="font-mono tabular-nums">{{ t('dsp.left') }} {{ latency.delays[0] ?? 0 }} · {{ t('dsp.right') }} {{ latency.delays[1] ?? 0 }} ms</dd>
+                  </div>
+                </dl>
+                <p class="mt-2 text-text-muted">{{ enabled ? t('dsp.latencyExplain', { ms: latency.compensated }) : t('dsp.latencyOffExplain') }}</p>
+              </div>
               <div v-if="view.enabled" class="flex flex-wrap gap-2">
                 <Button variant="subtle" size="sm" :loading="restarting" @click="restart">{{ t('dsp.restartDsp') }}</Button>
                 <Button variant="ghost" size="sm" @click="toggleLogs">{{ logs === null ? t('dsp.showLogs') : t('dsp.hideLogs') }}</Button>
