@@ -1,5 +1,6 @@
 import express, { Request, Response } from 'express';
 import { snapclientInstanceService, OutputSelectionError, ToneError } from '../services/snapclientInstances';
+import { dspService } from '../services/dsp';
 import { authenticateToken } from '../auth';
 import { validate, ValidatedRequest } from '../middleware/validate';
 import {
@@ -82,7 +83,8 @@ router.post('/:id/tone', async (req: Request, res: Response) => {
 router.get('/', async (_req: Request, res: Response) => {
   try {
     const instances = await snapclientInstanceService.listInstances();
-    res.json({ instances });
+    const dsp = await dspService.summaries(instances.map(i => i.id));
+    res.json({ instances: instances.map(i => ({ ...i, dsp: dsp[i.id] })) });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
@@ -110,6 +112,8 @@ router.put('/:id', async (req: Request, res: Response) => {
   try {
     const instance = await snapclientInstanceService.updateInstance(req.params.id, req.body);
     if (!instance) return res.status(404).json({ error: 'Instance not found' });
+    // A new name or sound card changes the DSP config too.
+    await dspService.onInstanceUpdated(instance.id);
     res.json({ instance });
   } catch (err: any) {
     sendError(res, err);
@@ -118,6 +122,8 @@ router.put('/:id', async (req: Request, res: Response) => {
 
 router.delete('/:id', async (req: Request, res: Response) => {
   try {
+    // DSP first: its unit plays to the card the instance is about to free.
+    await dspService.onInstanceDeleted(req.params.id);
     const deleted = await snapclientInstanceService.deleteInstance(req.params.id);
     if (!deleted) return res.status(404).json({ error: 'Instance not found' });
     res.json({ message: 'Instance deleted' });
@@ -134,6 +140,7 @@ router.post(
       const { id, action } = (req as ValidatedRequest<unknown, ControlSnapclientInstanceParams>).validated.params;
       const ok = await snapclientInstanceService.controlInstance(id, action);
       if (!ok) return res.status(404).json({ error: 'Instance not found' });
+      await dspService.onInstanceControlled(id, action);
       const status = await snapclientInstanceService.getInstanceStatus(id);
       res.json({ message: `Instance ${action}ed`, status });
     } catch (err: any) {
