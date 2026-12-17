@@ -8,6 +8,11 @@ each `release.yml` run (see .github/workflows/release.yml) -- do not hand
 edit entries below; amend the source commit message instead and
 regenerate.
 
+## [0.9.1] - 2026-12-17
+
+### 🐛 Bug Fixes
+
+- *(client)* Smoother DSP editor, unclipped selects, latency breakdown
 ## [0.9.0] - 2026-12-17
 
 ### 🚀 Features
