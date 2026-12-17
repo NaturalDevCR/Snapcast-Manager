@@ -438,6 +438,14 @@ DSP problems also show up in **Diagnostics** under *DSP Problem*.
   choose the *Safe (2048)* latency profile. The extra latency is passed to
   snapclient automatically; if this output still sounds early or late next
   to the others, adjust *Latency offset*.
+- **Output bound to a physical port.** With DSP on, CamillaDSP (not
+  snapclient) opens the port. Its unit resolves the port to `hw:N,D` on
+  every start through the same launcher as snapclient, waits for a missing
+  DAC, and restarts on the new card when the DAC moves; the output's *Last
+  start* shows that unit's result. Because the running config is a copy
+  made at start, saving sound changes on such an output restarts its DSP
+  (a short gap) instead of reloading it live. While DSP holds the port,
+  the output's test tone and port diagnostics can report it as busy.
 - **CamillaDSP is missing from the Client page's install button.** There is
   no CamillaDSP build for this processor (it publishes Linux x86-64,
   aarch64, armv7 and armv6 builds).

@@ -377,3 +377,58 @@ test('the DSP unit is sandboxed and runs as snapaudio', () => {
     assert.match(unit, new RegExp(`^${line.replace(/[.]/g, '\\.')}$`, 'm'));
   }
 });
+
+async function newPhysicalInstance(port = `1.${counter + 2}`) {
+  const inst = await newInstance('hw:2,0');
+  db.prepare('UPDATE snapclient_instances SET output_path = ?, output_dev = ? WHERE id = ?').run(
+    `platform-xhci-hcd.0-usb-0:${port}:1.0`,
+    0,
+    inst.id,
+  );
+  return inst;
+}
+
+test('physical port: the DSP unit resolves the port through the launcher on every start', async () => {
+  const inst = await newPhysicalInstance('1.2');
+  const checked = [];
+  restores.push(stub(camillaDspService, 'checkConfig', async (text: string) => (checked.push(text), { ok: true })));
+  await dspService.update(inst.id, { enabled: true, settings: settings() });
+
+  const unit = files[`/etc/systemd/system/${dspUnitName(inst.id)}`];
+  assert.match(unit, /^ExecStart=\/.*\/scripts\/snapclient-launch\.sh$/m);
+  assert.match(unit, /^Environment="SNAPCLIENT_BIN=\/.*\/scripts\/camilladsp-run\.sh"$/m);
+  assert.match(unit, /^Environment="SNAPCLIENT_OUTPUT_PATH=platform-xhci-hcd\.0-usb-0:1\.2:1\.0"$/m);
+  assert.match(unit, /^Environment="SNAPCLIENT_OUTPUT_DEV=0"$/m);
+  assert.match(unit, new RegExp(`^Environment="CAMILLA_TEMPLATE=/etc/snapclient-manager/dsp/${inst.id}\\.yml"$`, 'm'));
+  assert.match(unit, /^Environment="CAMILLA_OPTS=-p 18740 -a 127\.0\.0\.1 -s \/var\/lib\/snapcast-dsp\/.*\.yml -l warn"$/m);
+  assert.match(unit, new RegExp(`^RuntimeDirectory=snapclient-manager/${inst.id}-dsp$`, 'm'));
+  assert.match(unit, /^RestartPreventExitStatus=2 3$/m);
+
+  // Stored with the placeholder; checked with the PCM the port had at save time.
+  assert.match(files[`/etc/snapclient-manager/dsp/${inst.id}.yml`], /"device":\s*"@OUTPUT_PCM@"/);
+  assert.match(checked[0], /"device":\s*"hw:2,0"/);
+  assert.doesNotMatch(checked[0], /@OUTPUT_PCM@/);
+
+  // snapclient itself plays to the loopback, not through the port launcher.
+  assert.match(envOf(inst.id), /-s hw:CARD=Loopback,DEV=1,SUBDEV=0 /);
+  assert.match(files[`/etc/systemd/system/snapclient-manager-${inst.id}.service`], /^ExecStart=\/usr\/bin\/snapclient \$SNAPCLIENT_OPTS$/m);
+});
+
+test('physical port: a sound change restarts the DSP instead of reloading its stale copy', async () => {
+  const inst = await newPhysicalInstance();
+  await dspService.update(inst.id, { enabled: true, settings: settings() });
+  calls.length = 0;
+  await dspService.update(inst.id, { enabled: true, settings: settings({ channelMode: 'swap' }) });
+  assert.deepEqual(wsCommands, []);
+  assert.deepEqual(controls(), [`${dspUnitName(inst.id)} restart`]);
+});
+
+test('physical port: moving the zone to another port rewrites and restarts the DSP unit', async () => {
+  const inst = await newPhysicalInstance();
+  await dspService.update(inst.id, { enabled: true, settings: settings() });
+  calls.length = 0;
+  db.prepare('UPDATE snapclient_instances SET output_path = ? WHERE id = ?').run('platform-xhci-hcd.0-usb-0:9.9:1.0', inst.id);
+  await dspService.onInstanceUpdated(inst.id);
+  assert.match(files[`/etc/systemd/system/${dspUnitName(inst.id)}`], /SNAPCLIENT_OUTPUT_PATH=platform-xhci-hcd\.0-usb-0:9\.9:1\.0/);
+  assert.deepEqual(controls(), [`${dspUnitName(inst.id)} restart`]);
+});

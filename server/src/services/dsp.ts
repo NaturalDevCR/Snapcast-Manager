@@ -13,6 +13,7 @@
 // so instance changes reach the DSP.
 
 import { randomUUID } from 'crypto';
+import * as path from 'path';
 import db from '../database';
 import { logger } from '../logger';
 import { run, needsSudo } from '../platform/exec';
@@ -26,7 +27,8 @@ import {
 } from '../platform/systemd';
 import { installPrivilegedFile, readTextFile } from '../platform/files';
 import { UNPRIVILEGED_GROUP, UNPRIVILEGED_USER } from '../platform/unitFile';
-import { snapclientInstanceService, buildEnvContent, envFilePath } from './snapclientInstances';
+import { snapclientInstanceService, buildEnvContent, envFilePath, isPhysical } from './snapclientInstances';
+import { LAUNCHER_PATH } from './snapclientOutputs';
 import { camillaDspService } from './camilladsp';
 import { buildCamillaConfig, serializeCamillaConfig, dspLatencyMs, dspPort } from '../dsp/config';
 import { computeResponse, autoPreampDb } from '../dsp/response';
@@ -51,6 +53,14 @@ const log = logger.child({ component: 'dsp' });
 export const DSP_CONFIG_DIR = '/etc/snapclient-manager/dsp';
 const STATE_DIR_NAME = 'snapcast-dsp';
 
+/**
+ * Playback device in the stored config of a physical-port instance. Card
+ * numbers change between boots, so camilladsp-run.sh fills in the PCM that
+ * snapclient-launch.sh resolved, on every start.
+ */
+export const OUTPUT_PCM_PLACEHOLDER = '@OUTPUT_PCM@';
+export const CAMILLA_RUN_PATH = path.join(__dirname, '../../scripts/camilladsp-run.sh');
+
 export function dspUnitName(id: string): string {
   return `snapclient-manager-${id}-dsp.service`;
 }
@@ -65,7 +75,35 @@ function dspConfigPath(id: string): string {
 
 type Instance = NonNullable<ReturnType<typeof snapclientInstanceService.getInstance>>;
 
-export function buildDspServiceContent(instance: Pick<Instance, 'id' | 'name'>, subdevice: number, binary: string): string {
+type UnitInstance = Pick<Instance, 'id' | 'name'> & Partial<Pick<Instance, 'outputPath' | 'outputDev'>>;
+
+export function buildDspServiceContent(instance: UnitInstance, subdevice: number, binary: string): string {
+  const camillaOpts = `-p ${dspPort(subdevice)} -a 127.0.0.1 -s /var/lib/${STATE_DIR_NAME}/${instance.id}.yml -l warn`;
+  const start =
+    instance.outputPath != null && instance.outputDev != null
+      ? // snapclient-launch.sh resolves and watches the port as it does for
+        // snapclient, with camilladsp-run.sh in snapclient's place. The port
+        // is in the unit, so moving the zone to another port changes the
+        // unit and restarts it.
+        `RuntimeDirectory=snapclient-manager/${instance.id}-dsp
+RuntimeDirectoryPreserve=yes
+Environment="SNAPCLIENT_OUTPUT_PATH=${instance.outputPath}"
+Environment="SNAPCLIENT_OUTPUT_DEV=${instance.outputDev}"
+Environment="SNAPCLIENT_OPTS="
+Environment="SNAPCLIENT_BIN=${CAMILLA_RUN_PATH}"
+Environment="CAMILLA_BIN=${binary}"
+Environment="CAMILLA_TEMPLATE=${dspConfigPath(instance.id)}"
+Environment="CAMILLA_OPTS=${camillaOpts}"
+ExecStart=${LAUNCHER_PATH}
+Restart=always
+RestartSec=5
+# Same exit codes as the snapclient launcher: 143 is a clean stop, 2 and 3
+# (invalid port settings) cannot heal by restarting.
+SuccessExitStatus=143
+RestartPreventExitStatus=2 3`
+      : `ExecStart=${binary} ${camillaOpts} ${dspConfigPath(instance.id)}
+Restart=always
+RestartSec=2`;
   return `[Unit]
 Description=CamillaDSP - ${instance.name}
 After=sound.target
@@ -76,9 +114,7 @@ Type=simple
 User=${UNPRIVILEGED_USER}
 Group=${UNPRIVILEGED_GROUP}
 StateDirectory=${STATE_DIR_NAME}
-ExecStart=${binary} -p ${dspPort(subdevice)} -a 127.0.0.1 -s /var/lib/${STATE_DIR_NAME}/${instance.id}.yml -l warn ${dspConfigPath(instance.id)}
-Restart=always
-RestartSec=2
+${start}
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
@@ -93,10 +129,13 @@ WantedBy=multi-user.target
 `;
 }
 
-function configText(instance: Instance, settings: DspSettings, subdevice: number): string {
-  return serializeCamillaConfig(
-    buildCamillaConfig(settings, { subdevice, playbackDevice: instance.soundcard, title: instance.name }),
-  );
+/**
+ * The config as stored. `checkDevice` replaces the placeholder for
+ * `camilladsp --check`, with the PCM the port had when it was saved.
+ */
+function configText(instance: Instance, settings: DspSettings, subdevice: number, checkDevice = false): string {
+  const playbackDevice = isPhysical(instance) && !checkDevice ? OUTPUT_PCM_PLACEHOLDER : instance.soundcard;
+  return serializeCamillaConfig(buildCamillaConfig(settings, { subdevice, playbackDevice, title: instance.name }));
 }
 
 async function readOrNull(file: string): Promise<string | null> {
@@ -222,8 +261,17 @@ export class DspService {
     await daemonReload().catch(() => {});
   }
 
-  /** Applies a changed config to a running DSP: Reload over the WebSocket, else restart. */
-  private async reloadOrRestart(id: string, subdevice: number): Promise<void> {
+  /**
+   * Applies a changed config to a running DSP: Reload over the WebSocket,
+   * else restart. A physical-port DSP runs a copy of the config made at
+   * start, which Reload would read again unchanged, so it always restarts.
+   */
+  private async reloadOrRestart(instance: Instance, subdevice: number): Promise<void> {
+    const id = instance.id;
+    if (isPhysical(instance)) {
+      await systemdControl(this.unit(id), 'restart');
+      return;
+    }
     try {
       await sendCommand(dspPort(subdevice), 'Reload');
     } catch (err) {
@@ -257,7 +305,7 @@ export class DspService {
     }
 
     const subdevice = wasEnabled ? row!.subdevice! : this.allocateSubdevice();
-    const check = await camillaDspService.checkConfig(configText(instance, settings, subdevice));
+    const check = await camillaDspService.checkConfig(configText(instance, settings, subdevice, true));
     if (!check.ok) throw new DspConfigRejectedError(check.error);
 
     this.saveRow(id, true, subdevice, settings);
@@ -282,7 +330,7 @@ export class DspService {
     const deviceChanged = previous.samplerate !== settings.samplerate || previous.chunksize !== settings.chunksize;
     const routeChanged = deviceChanged || dspLatencyMs(previous) !== dspLatencyMs(settings);
     if (deviceChanged) await systemdControl(unit, 'restart');
-    else await this.reloadOrRestart(id, subdevice);
+    else await this.reloadOrRestart(instance, subdevice);
     if (routeChanged) await snapclientInstanceService.applyRouting(id);
     return this.view(instance, getDspRow(id));
   }

@@ -174,7 +174,7 @@ function chooseExtras(
   return { notes, outputMode };
 }
 
-function isPhysical(instance: StoredInstance): instance is StoredInstance & { outputPath: string; outputDev: number } {
+export function isPhysical(instance: StoredInstance): instance is StoredInstance & { outputPath: string; outputDev: number } {
   return instance.outputPath != null && instance.outputDev != null;
 }
 
@@ -407,8 +407,10 @@ export class SnapclientInstanceService {
       const n = await cardNumberForPath(instance.outputPath, this.alsaRoot);
       mixerCard = n === null ? null : String(n);
       // A state file written for the port or PCM the instance used before a
-      // switch would show the old output.
-      const last = await readLaunchState(instance.id, this.stateDir);
+      // switch would show the old output. With DSP on, the DSP unit opens
+      // the port, so its launcher's state is the one that counts.
+      const stateId = dspRouteFor(instance.id) ? `${instance.id}-dsp` : instance.id;
+      const last = await readLaunchState(stateId, this.stateDir);
       if (last && canonicalOutputPath(last.path) === canonicalOutputPath(instance.outputPath) && last.dev === instance.outputDev) {
         lastStart = last;
       }
