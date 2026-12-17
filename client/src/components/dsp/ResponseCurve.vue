@@ -1,7 +1,7 @@
 <script setup lang="ts">
-// Frequency response plot with one draggable point per EQ band. The curve
-// itself comes from the server (POST /api/dsp/response); this component only
-// draws it and turns pointer, wheel and key input into band changes.
+// Frequency response plot with one draggable point per EQ band. The parent
+// computes the curve (responseMath.ts); this component only draws it and
+// turns pointer, wheel and key input into band changes.
 
 import { computed, ref } from 'vue';
 import type { EqBand, ResponsePoint } from '@shared/dsp';
@@ -44,9 +44,13 @@ const PAD_B = 20;
 const PW = W - PAD_L - PAD_R;
 const PH = H - PAD_T - PAD_B;
 
-const range = computed(() =>
+const autoRange = computed(() =>
   plotRange([...props.points.map(p => p.db), ...props.bands.filter(b => b.enabled && bandHasGain(b.type)).map(b => b.gain)]),
 );
+// Held while a point is dragged: a scale that changed mid-drag would move
+// the point away from the pointer. It is applied again on release.
+const heldRange = ref<number | null>(null);
+const range = computed(() => heldRange.value ?? autoRange.value);
 
 const dbGrid = computed(() => {
   const step = range.value > 18 ? 12 : 6;
@@ -97,6 +101,7 @@ function toPlot(ev: PointerEvent): { px: number; py: number } | null {
 function onPointerDown(ev: PointerEvent, band: EqBand) {
   emit('select', band.id);
   dragging.value = band.id;
+  heldRange.value = autoRange.value;
   (ev.currentTarget as Element).setPointerCapture?.(ev.pointerId);
   ev.preventDefault();
 }
@@ -112,6 +117,7 @@ function onPointerMove(ev: PointerEvent, band: EqBand) {
 
 function onPointerUp(ev: PointerEvent) {
   dragging.value = null;
+  heldRange.value = null;
   (ev.currentTarget as Element).releasePointerCapture?.(ev.pointerId);
 }
 
@@ -170,7 +176,8 @@ function handleLabel(h: { band: EqBand; n: number }): string {
       role="button"
       :aria-label="handleLabel(h)"
       :aria-pressed="h.band.id === selectedId"
-      class="cursor-grab focus:outline-none group"
+      class="focus:outline-none group"
+      :style="{ cursor: dragging === h.band.id ? 'grabbing' : 'grab' }"
       :class="{ 'opacity-40': !h.band.enabled }"
       :data-testid="`band-handle-${h.n}`"
       @pointerdown="onPointerDown($event, h.band)"

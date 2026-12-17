@@ -133,8 +133,9 @@ describe('Onboarding.vue', () => {
     const selectButton = wrapper.findAll('button').find(b => b.text() === 'Choose a source');
     expect(selectButton, 'expected the zone Select trigger to be present').toBeTruthy();
     await selectButton!.trigger('click');
-    const option = wrapper.findAll('[role="option"]').find(o => o.text().includes('Radio A'));
-    await option!.trigger('click');
+    // The list renders in headlessui's portal root, outside the wrapper.
+    const option = Array.from(document.body.querySelectorAll<HTMLElement>('[role="option"]')).find(o => o.textContent?.includes('Radio A'));
+    option!.click();
     await nextTick();
 
     expect(setGroupStreamSpy).toHaveBeenCalledWith('g1', 'a');

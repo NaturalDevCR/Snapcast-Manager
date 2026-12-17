@@ -34,12 +34,25 @@ describe('Select.vue', () => {
   it('updates modelValue via v-model when an option is picked', async () => {
     const wrapper = mount(Select, { props: { options, modelValue: 'a' } });
     await wrapper.find('button').trigger('click');
-    const optionEls = wrapper.findAll('[role="option"]');
+    // The list renders in headlessui's portal root, outside the wrapper.
+    const optionEls = Array.from(document.body.querySelectorAll<HTMLElement>('[role="option"]'));
     expect(optionEls.length).toBe(options.length);
     const thirdOption = optionEls[options.length - 1];
     expect(thirdOption).toBeTruthy();
-    await thirdOption?.trigger('click');
+    thirdOption?.click();
+    await wrapper.vm.$nextTick();
     expect(wrapper.emitted('update:modelValue')?.[0]).toEqual(['c']);
+  });
+
+  it('opens its list outside any clipping parent, placed under the button', async () => {
+    const wrapper = mount(Select, { props: { options, modelValue: 'a' }, attachTo: document.body });
+    await wrapper.find('button').trigger('click');
+    const list = document.body.querySelector<HTMLElement>('[role="listbox"]');
+    expect(list).toBeTruthy();
+    expect(wrapper.element.contains(list)).toBe(false);
+    expect(list!.className).toContain('fixed');
+    expect(list!.style.top).toMatch(/px$/);
+    expect(list!.style.width).toMatch(/px$/);
   });
 
   it('disables the trigger button when disabled', () => {

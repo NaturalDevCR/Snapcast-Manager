@@ -13,8 +13,16 @@
 // behavior for free, and follows the same "lean on headlessui for
 // interactive primitives" precedent Task 21's brief sets for Toggle and
 // the existing Dialog-based components.
-import { computed } from 'vue';
-import { Listbox, ListboxButton, ListboxOptions, ListboxOption } from '@headlessui/vue';
+//
+// The option list is rendered in headlessui's portal root with fixed
+// positioning: inside a Card (overflow-hidden, for its rounded corners) an
+// absolutely positioned list was cut off at the card's edge. headlessui's
+// Portal (not Vue's Teleport) keeps a Select inside a Dialog working: the
+// Dialog counts its nested portals as inside, so picking an option does not
+// close it. It opens upward when there is more
+// room above, and follows the button on scroll and resize.
+import { computed, onBeforeUnmount, ref } from 'vue';
+import { Listbox, ListboxButton, ListboxOptions, ListboxOption, Portal } from '@headlessui/vue';
 import { CheckIcon, ChevronUpDownIcon } from '@heroicons/vue/24/outline';
 
 export interface SelectOption {
@@ -42,11 +50,54 @@ const selected = computed(() => props.options.find((o) => o.value === props.mode
 function onUpdate(value: string | number) {
   emit('update:modelValue', value);
 }
+
+const GAP = 8;
+const MAX_HEIGHT = 240;
+const anchor = ref<HTMLElement | null>(null);
+const panelStyle = ref<Record<string, string>>({});
+let tracking = false;
+
+function place() {
+  const el = anchor.value;
+  if (!el) return;
+  const r = el.getBoundingClientRect();
+  const below = window.innerHeight - r.bottom - GAP * 2;
+  const above = r.top - GAP * 2;
+  const up = below < Math.min(MAX_HEIGHT, 160) && above > below;
+  const room = Math.max(120, Math.min(MAX_HEIGHT, up ? above : below));
+  panelStyle.value = {
+    left: `${r.left}px`,
+    width: `${r.width}px`,
+    maxHeight: `${room}px`,
+    ...(up ? { bottom: `${window.innerHeight - r.top + GAP}px` } : { top: `${r.bottom + GAP}px` }),
+  };
+}
+
+function stopTracking() {
+  if (!tracking) return;
+  tracking = false;
+  window.removeEventListener('scroll', place, true);
+  window.removeEventListener('resize', place);
+}
+
+/** Ref callback of the option list: it exists only while the list is open. */
+function onPanel(panel: unknown) {
+  if (panel && !tracking) {
+    tracking = true;
+    place();
+    window.addEventListener('scroll', place, true);
+    window.addEventListener('resize', place);
+  } else if (!panel) {
+    stopTracking();
+  }
+}
+
+onBeforeUnmount(stopTracking);
 </script>
 
 <template>
   <Listbox :model-value="modelValue" :disabled="disabled" @update:model-value="onUpdate">
-    <div class="relative w-full">
+    <div ref="anchor" class="relative w-full">
       <ListboxButton
         class="relative w-full flex items-center justify-between gap-2 py-3 px-4 bg-brand-bg border border-brand-primary/20 rounded-xl text-sm text-left font-medium text-text-main outline-none transition-all focus:ring-2 focus:ring-brand-primary/50 focus:border-brand-primary/50 disabled:opacity-50 disabled:cursor-not-allowed"
       >
@@ -55,13 +106,16 @@ function onUpdate(value: string | number) {
         </span>
         <ChevronUpDownIcon class="h-4 w-4 shrink-0 text-text-muted" aria-hidden="true" />
       </ListboxButton>
+      <Portal>
       <transition
         leave-active-class="transition duration-100 ease-in"
         leave-from-class="opacity-100"
         leave-to-class="opacity-0"
       >
         <ListboxOptions
-          class="absolute z-20 mt-2 w-full max-h-60 overflow-auto rounded-xl bg-brand-surface border border-brand-primary/20 shadow-2xl shadow-brand-primary/10 py-1 text-sm outline-none"
+          :ref="onPanel"
+          :style="panelStyle"
+          class="fixed z-[60] overflow-auto rounded-xl bg-brand-surface border border-brand-primary/20 shadow-2xl shadow-brand-primary/10 py-1 text-sm outline-none"
         >
           <ListboxOption
             v-for="option in options"
@@ -82,6 +136,7 @@ function onUpdate(value: string | number) {
           </ListboxOption>
         </ListboxOptions>
       </transition>
+      </Portal>
     </div>
   </Listbox>
 </template>
