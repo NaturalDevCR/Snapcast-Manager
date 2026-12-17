@@ -152,6 +152,29 @@ test('enabling writes config and unit, starts the DSP, then reroutes the snapcli
   ]);
 });
 
+test('when the DSP unit fails to start, the zone stays off and plays straight to the card', async () => {
+  const inst = await newInstance();
+  const restore = stub(systemdModule, 'control', async (unit: string, action: string) => {
+    calls.push({ kind: 'control', args: [unit, action] });
+    if (action === 'start') throw new Error('Job failed');
+  });
+  try {
+    await assert.rejects(
+      dspService.update(inst.id, { enabled: true, settings: settings({ channelMode: 'left' }) }),
+      /Job failed/,
+    );
+  } finally {
+    restore();
+  }
+  const view = await dspService.get(inst.id);
+  assert.equal(view.enabled, false);
+  assert.equal(view.settings.channelMode, 'left');
+  assert.equal(files[`/etc/snapclient-manager/dsp/${inst.id}.yml`], undefined);
+  assert.equal(files[`/etc/systemd/system/${dspUnitName(inst.id)}`], undefined);
+  assert.doesNotMatch(envOf(inst.id) ?? '', /Loopback/);
+  assert.ok(!controls().includes(`snapclient-manager-${inst.id}.service restart`));
+});
+
 test('each enabled zone gets the lowest free substream, and the 9th is refused', async () => {
   const ids = [];
   for (let i = 0; i < 8; i++) {

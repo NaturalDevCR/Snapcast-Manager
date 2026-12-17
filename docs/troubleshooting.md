@@ -413,7 +413,38 @@ Managed through the job-based package endpoints (`POST /api/system/install/:pkg`
 
 ---
 
-## 9. Where to get more help
+## 9. DSP (CamillaDSP)
+
+DSP problems also show up in **Diagnostics** under *DSP Problem*.
+
+- **"The ALSA loopback is not loaded"** when turning DSP on. CamillaDSP
+  reads snapclient's audio from the `snd-aloop` kernel module. The install
+  sets it to load at boot and tries to load it at once; on an install whose
+  sudoers file predates DSP support, that immediate load is refused. Reboot
+  (or re-run `install.sh` to refresh the sudoers file, then install
+  CamillaDSP again from the Client page). Check with
+  `grep Loopback /proc/asound/cards`.
+- **No sound after turning DSP on.** Open the output's DSP page: if *DSP
+  process* is `failed`, *Show logs* has CamillaDSP's error. A common one is
+  the sound card refusing the sample rate: pick the card's native rate
+  under *Advanced*. `snd-aloop` must have at least as many substreams as
+  outputs using DSP (8 by default; the manager does not change a
+  `snd-aloop` option set by another file in `/etc/modprobe.d/`).
+- **"CamillaDSP rejected the configuration"**: the message is
+  `camilladsp --check`'s own. Nothing was changed; adjust the setting it
+  names.
+- **Clicks, dropouts or *Clipped samples* rising.** Lower the EQ boosts or
+  leave *Automatic preamp* on, and keep the limiter on. On a slow board,
+  choose the *Safe (2048)* latency profile. The extra latency is passed to
+  snapclient automatically; if this output still sounds early or late next
+  to the others, adjust *Latency offset*.
+- **CamillaDSP is missing from the Client page's install button.** There is
+  no CamillaDSP build for this processor (it publishes Linux x86-64,
+  aarch64, armv7 and armv6 builds).
+
+---
+
+## 10. Where to get more help
 
 - Open an issue at the GitHub repository's issues page:
   <https://github.com/NaturalDevCR/Snapcast-Manager/issues>

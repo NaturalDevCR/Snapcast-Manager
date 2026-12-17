@@ -266,7 +266,15 @@ export class DspService {
 
     if (!wasEnabled) {
       await systemdControl(unit, 'enable').catch(() => {});
-      await systemdControl(unit, 'start');
+      try {
+        await systemdControl(unit, 'start');
+      } catch (err) {
+        // Leave the zone as it was (DSP off, snapclient on the card) rather
+        // than marked on with nothing playing; the settings are kept.
+        await this.removeDspFiles(id);
+        this.saveRow(id, false, null, settings);
+        throw err;
+      }
       await snapclientInstanceService.applyRouting(id);
       return this.view(instance, getDspRow(id));
     }
