@@ -111,6 +111,8 @@ jobs:
           # would fail to start after an update.
           cp ../server/scripts/snapclient-launch.sh server/scripts/snapclient-launch.sh
           chmod +x server/scripts/snapclient-launch.sh
+          cp ../server/scripts/camilladsp-run.sh server/scripts/camilladsp-run.sh
+          chmod +x server/scripts/camilladsp-run.sh
 
           zip -r ../snapcast-manager-release.zip ./*
 
