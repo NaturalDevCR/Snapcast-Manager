@@ -59,6 +59,8 @@ import {
 } from './snapclientOutputs';
 import { diagnoseZones as buildDiagnosis, HW_NAME, type ZoneDiagnosis } from './snapclientDiagnostics';
 import type { SilentUsbAudio } from '@shared/snapclientInstances';
+import { dspRouteFor, type DspRoute } from '../dsp/route';
+import { loopbackPlaybackDevice } from '../dsp/config';
 
 const log = logger.child({ component: 'snapclientInstances' });
 
@@ -130,7 +132,7 @@ export class ToneError extends Error {
   }
 }
 
-type StoredInstance = Omit<SnapclientInstance, 'status'>;
+export type StoredInstance = Omit<SnapclientInstance, 'status'>;
 
 function rowToInstance(r: any): StoredInstance {
   return {
@@ -201,8 +203,9 @@ function unitName(id: string): string {
   return `snapclient-manager-${id}.service`;
 }
 
-export function buildServiceContent(instance: StoredInstance): string {
-  if (isPhysical(instance)) {
+/** With a DSP route the snapclient plays to the loopback, so even a physical-port instance runs snapclient directly. */
+export function buildServiceContent(instance: StoredInstance, route: DspRoute | null = null): string {
+  if (isPhysical(instance) && !route) {
     // The launcher resolves the port to hw:N,D on every start (boot,
     // manual start, systemd's automatic restart). RuntimeDirectory holds
     // its state file; Preserve keeps it after a failure so the panel can
@@ -252,20 +255,37 @@ WantedBy=multi-user.target
 `;
 }
 
-export function buildEnvContent(instance: StoredInstance): string {
+/**
+ * Env file for an instance. With a DSP route the snapclient plays into its
+ * DSP's loopback substream instead of the card, physical port or not (the
+ * DSP unit resolves the port then): `--sampleformat` matches the S32_LE
+ * capture CamillaDSP opens there (whoever opens a loopback substream first
+ * fixes its format), and `--latency` tells snapclient how much later the
+ * audio really comes out, so the zone stays in sync with the others.
+ */
+export function buildEnvContent(instance: StoredInstance, route: DspRoute | null = null): string {
   // Always set --hostID (user-provided or instance's own unique DB id) so each
   // instance registers as a distinct client on the snapserver even on the same machine.
   // Always set --instance N so the snapserver shows the correct instance number.
   const hostId = instance.hostId || instance.id;
-  if (isPhysical(instance)) {
+  if (isPhysical(instance) && !route) {
     const opts = `-h ${instance.host} -p ${instance.port} --hostID ${hostId} --instance ${instance.instanceNum}`;
     // Stereo adds no line, so existing env files stay byte for byte the same.
     const mode = instance.outputMode !== 'stereo' ? `SNAPCLIENT_OUTPUT_MODE="${instance.outputMode}"\n` : '';
     return `# Snapclient instance: ${instance.name}\nSNAPCLIENT_OPTS="${opts}"\nSNAPCLIENT_OUTPUT_PATH="${instance.outputPath}"\nSNAPCLIENT_OUTPUT_DEV="${instance.outputDev}"\n${mode}`;
   }
-  const soundcard = pcmForMode(instance.soundcard, instance.outputMode) ?? instance.soundcard;
-  const opts = `-h ${instance.host} -p ${instance.port} -s ${soundcard} --hostID ${hostId} --instance ${instance.instanceNum}`;
+  // With DSP the snapclient plays plain stereo into the loopback; the
+  // output mode is applied to CamillaDSP's output instead (services/dsp.ts).
+  const soundcard = route
+    ? loopbackPlaybackDevice(route.subdevice)
+    : (pcmForMode(instance.soundcard, instance.outputMode) ?? instance.soundcard);
+  let opts = `-h ${instance.host} -p ${instance.port} -s ${soundcard} --hostID ${hostId} --instance ${instance.instanceNum}`;
+  if (route) opts += ` --sampleformat ${route.samplerate}:32:* --latency ${route.latencyMs}`;
   return `# Snapclient instance: ${instance.name}\nSNAPCLIENT_OPTS="${opts}"\n`;
+}
+
+export function envFilePath(id: string): string {
+  return envFileName(id);
 }
 
 export class SnapclientInstanceService {
@@ -520,8 +540,9 @@ export class SnapclientInstanceService {
   private async writeFiles(instance: StoredInstance): Promise<void> {
     if (instance.outputMode !== 'stereo') await this.ensureAlsaConfig();
     await this.ensureEnvDir();
-    await installPrivilegedFile(envFileName(instance.id), buildEnvContent(instance), { mode: 0o644 });
-    await installPrivilegedFile(serviceFileName(instance.id), buildServiceContent(instance), { mode: 0o644 });
+    const route = dspRouteFor(instance.id);
+    await installPrivilegedFile(envFileName(instance.id), buildEnvContent(instance, route), { mode: 0o644 });
+    await installPrivilegedFile(serviceFileName(instance.id), buildServiceContent(instance, route), { mode: 0o644 });
     await daemonReload();
   }
 
@@ -646,6 +667,33 @@ export class SnapclientInstanceService {
     return this.toView(updated);
   }
 
+  /** The instance as stored, or null. Used by services/dsp.ts. */
+  getInstance(id: string): StoredInstance | null {
+    const row = this.getRow(id);
+    return row ? rowToInstance(row) : null;
+  }
+
+  /**
+   * Rewrites the instance's env and unit files (picking up its current DSP
+   * route) and restarts it if it is enabled. Called by services/dsp.ts when
+   * DSP is turned on or off, or its sample rate or latency changes.
+   * Returns false when `id` is not a real instance.
+   */
+  async applyRouting(id: string): Promise<boolean> {
+    const row = this.getRow(id);
+    if (!row) return false;
+    const instance = rowToInstance(row);
+    await this.writeFiles(instance);
+    if (instance.enabled) {
+      const unit = unitName(id);
+      assertValidUnitName(unit);
+      await systemdControl(unit, 'restart').catch(err => {
+        log.warn({ err }, `Could not restart snapclient "${instance.name}" after a DSP change`);
+      });
+    }
+    return true;
+  }
+
   /**
    * Moves units this app generated off root. Runs at every startup and is
    * idempotent. Custom units are logged and left alone. Never throws.
@@ -676,7 +724,7 @@ export class SnapclientInstanceService {
     if (directiveValues(onDisk, 'User').length > 0) return;
 
     const current = JSON.stringify(directiveValues(onDisk, 'ExecStart'));
-    const generated = JSON.stringify(directiveValues(buildServiceContent(instance), 'ExecStart'));
+    const generated = JSON.stringify(directiveValues(buildServiceContent(instance, dspRouteFor(instance.id)), 'ExecStart'));
     if (current !== generated) {
       log.warn(`Snapclient unit for "${instance.name}" has a custom ExecStart and still runs as root. Set User= manually.`);
       return;
