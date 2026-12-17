@@ -15,6 +15,8 @@ import alsaMixerRouter from './routes/alsaMixer';
 import toolsRouter from './routes/tools';
 import pipeSourcesRouter from './routes/pipeSources';
 import eventsRouter from './routes/events';
+import dspRouter from './routes/dsp';
+import { dspService } from './services/dsp';
 import healthRouter from './routes/health';
 import diagnosticsRouter from './routes/diagnostics';
 import { pipeSourceService } from './services/pipeSources';
@@ -121,6 +123,7 @@ app.use('/api/snapcast', snapcastRouter);
 app.use('/api/watchdog', watchdogRouter);
 app.use('/api/snapclient-instances', snapclientInstancesRouter);
 app.use('/api/alsa-mixer', alsaMixerRouter);
+app.use('/api/dsp', dspRouter);
 app.use('/api/tools', toolsRouter);
 app.use('/api/pipe-sources', pipeSourcesRouter);
 app.use('/api/radio-pipes', pipeSourcesRouter); // backwards compat alias
@@ -198,6 +201,15 @@ async function start(): Promise<void> {
     log.error({ err }, '[startup] Moving generated units off root failed unexpectedly');
   }
 
+  // After the unit migration: brings every enabled DSP's config, unit and
+  // snapclient env in line with what this version generates. Never throws
+  // per instance; this try/catch keeps a bug from stopping startup.
+  try {
+    await dspService.reconcile();
+  } catch (err) {
+    log.error({ err }, '[startup] DSP reconcile failed unexpectedly');
+  }
+
   // Task 25: connect eagerly at startup rather than lazily on first request,
   // so the cache is already warm by the time the first GET /api/snapcast/status
   // or /api/events client shows up (per the task brief's stated preference).
@@ -249,7 +261,10 @@ async function start(): Promise<void> {
     log.info(`Received ${signal}, starting graceful shutdown...`);
     void gracefulShutdown({
       httpServer: server,
-      closeSse: () => eventsRouter.closeAllConnections(),
+      closeSse: () => {
+        eventsRouter.closeAllConnections();
+        dspRouter.closeAllStreams();
+      },
       disconnectSnapcastLive: () => snapcastLive.stop(),
       stopWatchdog: () => watchdogService.stopAutoCleanup(),
       stopBackupSchedule: () => backupScheduleService.stop(),

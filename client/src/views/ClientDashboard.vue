@@ -22,11 +22,13 @@ import OutputModeSelect from '../components/snapclient/OutputModeSelect.vue';
 import type { OutputMode } from '@shared/snapclientInstances';
 
 const NOTES_MAX = 500;
+import { useDspStore } from '../stores/dsp';
 
 const { t } = useI18n({ useScope: 'global' });
 const systemStore = useSystemStore();
 const uiStore = useUIStore();
 const instanceStore = useSnapclientInstancesStore();
+const dspStore = useDspStore();
 
 // ── Modal state ──────────────────────────────────────────────────────────────
 const showModal = ref(false);
@@ -238,8 +240,36 @@ async function performUninstall() {
   }
 }
 
+// ── CamillaDSP ───────────────────────────────────────────────────────────
+const showConfirmRemoveDsp = ref(false);
+
+async function installDsp() {
+  try {
+    await dspStore.install();
+    uiStore.showToast(t('dsp.installed'), 'success');
+    await instanceStore.fetchInstances();
+  } catch (err) {
+    uiStore.showToast(t('dsp.installFailed') + (err as Error).message, 'error');
+  }
+}
+
+async function removeDsp() {
+  try {
+    await dspStore.uninstall();
+    uiStore.showToast(t('dsp.removed'), 'success');
+  } catch (err) {
+    uiStore.showToast(t('clientDashboard.failedToast') + (err as Error).message, 'error');
+  }
+}
+
+function dspBadge(inst: SnapclientInstance): { label: string; variant: 'success' | 'danger' | 'neutral' } {
+  if (!inst.dsp?.enabled) return { label: t('dsp.badgeOff'), variant: 'neutral' };
+  if (inst.dsp.status === 'failed') return { label: t('dsp.badgeFailed'), variant: 'danger' };
+  return { label: t('dsp.badgeOn'), variant: 'success' };
+}
+
 onMounted(async () => {
-  await systemStore.refreshAll();
+  await Promise.all([systemStore.refreshAll(), dspStore.fetchStatus()]);
   if (systemStore.installedPackages.snapclient) {
     await Promise.all([instanceStore.fetchInstances(), instanceStore.fetchOutputs()]);
     void loadDiagnostics();
@@ -307,6 +337,36 @@ onMounted(async () => {
               </div>
             </details>
           </ServiceCard>
+
+          <ServiceCard
+            :name="t('dsp.serviceName')"
+            icon="graphic_eq"
+            :description="t('dsp.serviceDescription')"
+            :installed="!!dspStore.status?.installed"
+            :version="dspStore.status?.version ?? undefined"
+            :available-version="dspStore.status?.latestVersion ?? undefined"
+            :update-available="!!dspStore.status?.updateAvailable"
+            :busy="systemStore.loading"
+            :hide-install="!dspStore.status?.arch"
+            can-reinstall
+            can-uninstall
+            @install="installDsp"
+            @update="installDsp"
+            @reinstall="installDsp"
+            @uninstall="showConfirmRemoveDsp = true"
+          >
+            <div v-if="dspStore.status" class="space-y-1.5 text-[11px]" data-testid="dsp-service-details">
+              <p v-if="!dspStore.status.arch" class="text-warning">{{ t('dsp.unsupportedArch') }}</p>
+              <template v-else-if="dspStore.status.installed">
+                <p class="flex items-center gap-1.5" :class="dspStore.status.loopbackLoaded ? 'text-success' : 'text-warning'">
+                  <span class="material-symbols-outlined text-[0.95rem]" aria-hidden="true">{{ dspStore.status.loopbackLoaded ? 'check_circle' : 'warning' }}</span>
+                  {{ dspStore.status.loopbackLoaded ? t('dsp.loopbackLoaded') : t('dsp.loopbackNotLoaded') }}
+                </p>
+                <p v-if="!dspStore.status.loopbackLoaded" class="text-text-muted">{{ t('dsp.loopbackRebootHint') }}</p>
+                <p class="text-text-muted">{{ t('dsp.zonesUsingDsp', { count: dspStore.status.enabledCount, max: dspStore.status.maxInstances }) }}</p>
+              </template>
+            </div>
+          </ServiceCard>
         </div>
       </section>
 
@@ -352,6 +412,11 @@ onMounted(async () => {
                     {{ inst.status === 'active' ? t('dashboard.statusRunning') : inst.status === 'failed' ? t('dashboard.statusFailed') : t('dashboard.statusStopped') }}
                   </Badge>
                 </div>
+                <!-- DSP -->
+                <div class="flex items-center justify-between">
+                  <span class="text-[10px] font-semibold text-text-muted uppercase tracking-wider">DSP</span>
+                  <Badge :variant="dspBadge(inst).variant" size="sm" data-testid="dsp-badge">{{ dspBadge(inst).label }}</Badge>
+                </div>
                 <!-- Server + Instance number -->
                 <div class="flex items-center justify-between">
                   <span class="text-[10px] font-semibold text-text-muted uppercase tracking-wider">{{ t('clientDashboard.server') }}</span>
@@ -394,6 +459,16 @@ onMounted(async () => {
                     <button v-else @click="handleControl(inst, 'start')" class="py-2 bg-success/10 hover:bg-success/20 text-success border border-success/20 rounded-xl transition-all text-[10px] font-bold active:scale-95" :disabled="instanceStore.loading">{{ t('clientDashboard.start') }}</button>
                     <button @click="openEdit(inst)" class="py-2 bg-inset hover:bg-line text-text-main border border-line rounded-xl transition-all text-[10px] font-bold active:scale-95">{{ t('clientDashboard.edit') }}</button>
                   </div>
+                  <RouterLink
+                    v-if="dspStore.status?.installed || inst.dsp?.enabled"
+                    :to="`/client/${inst.id}/dsp`"
+                    class="flex w-full items-center justify-center gap-1.5 py-2 bg-brand-primary/10 hover:bg-brand-primary/20 text-brand-primary border border-brand-primary/20 rounded-xl transition-all text-[10px] font-bold active:scale-95"
+                    data-testid="dsp-editor-link"
+                  >
+                    <span class="material-symbols-outlined text-[0.95rem]" aria-hidden="true">graphic_eq</span>
+                    {{ t('dsp.openEditor') }}
+                  </RouterLink>
+                  <p v-else class="text-center text-[10px] text-text-muted">{{ t('dsp.openEditorHint') }}</p>
                   <button @click="confirmDeleteInstance(inst)" class="w-full py-2 bg-danger/5 hover:bg-danger/15 text-danger/60 hover:text-danger border border-danger/10 rounded-xl transition-all text-[10px] font-bold active:scale-95" :disabled="instanceStore.loading">
                     {{ t('clientDashboard.deleteInstance') }}
                   </button>
@@ -529,6 +604,15 @@ onMounted(async () => {
         entity-name="snapclient"
         :confirm-label="t('clientDashboard.reinstall')"
         @confirm="performUpdate(true)"
+      />
+
+      <ConfirmDestructive
+        v-model="showConfirmRemoveDsp"
+        :title="t('dsp.removeTitle')"
+        :message="t('dsp.removeMessage')"
+        entity-name="camilladsp"
+        :confirm-label="t('dsp.remove')"
+        @confirm="removeDsp"
       />
 
       <ConfirmDestructive

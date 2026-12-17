@@ -49,6 +49,14 @@ export interface SnapclientInstance {
   /** Free text about the zone (cabling, amplifier input). */
   notes: string;
   outputMode: OutputMode;
+  /** DSP stage (services/dsp.ts): added by GET /api/snapclient-instances. */
+  dsp?: SnapclientDspSummary;
+}
+
+export interface SnapclientDspSummary {
+  enabled: boolean;
+  /** systemd ActiveState of the DSP unit, 'disabled' when DSP is off. */
+  status: string;
 }
 
 /** As returned by GET /api/snapclient-instances/outputs. */

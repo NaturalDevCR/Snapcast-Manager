@@ -1314,3 +1314,58 @@ test('installAlsaConfigIfUsed() writes the config only when an instance needs it
     alsa.cleanup();
   }
 });
+
+// ---- DSP routing (services/dsp.ts / dsp/route.ts) ----
+
+const routedInstance = {
+  id: 'abc',
+  name: 'Kitchen',
+  host: '127.0.0.1',
+  port: 1704,
+  soundcard: 'hw:CARD=DAC,DEV=0',
+  hostId: null,
+  instanceNum: 2,
+  enabled: true,
+  outputPath: null,
+  outputDev: null,
+  notes: '',
+  outputMode: 'stereo' as const,
+};
+
+test('buildEnvContent without DSP plays straight to the card', () => {
+  assert.equal(
+    buildEnvContent(routedInstance),
+    '# Snapclient instance: Kitchen\nSNAPCLIENT_OPTS="-h 127.0.0.1 -p 1704 -s hw:CARD=DAC,DEV=0 --hostID abc --instance 2"\n',
+  );
+});
+
+test('buildEnvContent with DSP plays into the loopback substream at the DSP rate with latency', () => {
+  assert.equal(
+    buildEnvContent(routedInstance, { subdevice: 3, samplerate: 48000, latencyMs: 43 }),
+    '# Snapclient instance: Kitchen\nSNAPCLIENT_OPTS="-h 127.0.0.1 -p 1704 -s hw:CARD=Loopback,DEV=1,SUBDEV=3 --hostID abc --instance 2 --sampleformat 48000:32:* --latency 43"\n',
+  );
+});
+
+test('applyRouting rewrites the env file from the stored DSP route and restarts the instance', async () => {
+  const calls: Call[] = [];
+  const written: Record<string, string> = {};
+  const restore = stubAllPlatformCalls(calls);
+  const restoreFiles = stubModuleFn(filesModule, 'installPrivilegedFile', async (dest: string, content: string) => {
+    written[dest] = content;
+  });
+  try {
+    const inst = await snapclientInstanceService.createInstance({ name: 'Routed', host: '127.0.0.1', port: 1704, soundcard: 'hw:CARD=X,DEV=0' });
+    db.prepare('INSERT INTO dsp_settings (instance_id, enabled, subdevice, settings) VALUES (?, 1, 5, ?)').run(
+      inst.id,
+      JSON.stringify({ samplerate: 96000, chunksize: 2048 }),
+    );
+    calls.length = 0;
+    assert.equal(await snapclientInstanceService.applyRouting(inst.id), true);
+    assert.match(written[`/etc/snapclient-manager/${inst.id}.env`], /-s hw:CARD=Loopback,DEV=1,SUBDEV=5 .*--sampleformat 96000:32:\* --latency 43"/);
+    assert.ok(calls.some(c => c.kind === 'systemd.control' && c.args[0] === `snapclient-manager-${inst.id}.service` && c.args[1] === 'restart'));
+    assert.equal(await snapclientInstanceService.applyRouting('nope'), false);
+  } finally {
+    restoreFiles();
+    restore();
+  }
+});

@@ -132,6 +132,39 @@ as root, and are logged at startup until `User=` is set manually.
 `SupplementaryGroups`, `Environment*`, `PAMName` and `AmbientCapabilities`. This
 prevents mistakes. It is not a security boundary, for the reasons above.
 
+### CamillaDSP (per-output DSP)
+
+Turning DSP on for an output adds these pieces; none of them gives
+`snapmanager` anything it could not already do:
+
+- **The binary** is downloaded from the CamillaDSP GitHub releases
+  (`HEnquist/camilladsp`, 4.x only) with the existing `wget` grant, checked
+  against the SHA-256 digest GitHub lists for the asset when it lists one,
+  and copied to `/usr/local/bin/camilladsp` with the existing `cp`/`chmod`
+  grants. When GitHub lists no digest the download is trusted on HTTPS
+  alone, as the other package installs are.
+- **`snd-aloop`**: one new sudoers line allows exactly
+  `modprobe snd-aloop` (no other module, no options on the command line).
+  The module options and boot-time load are files under
+  `/etc/modprobe.d/` and `/etc/modules-load.d/`, written with the existing
+  `cp`/`chmod` grants (`installPrivilegedFile()`). The options file is
+  skipped when another file there already sets `snd-aloop` options.
+- **The units** (`snapclient-manager-<id>-dsp.service`) run as
+  `snapaudio:audio` like the snapclient units, with the same systemd
+  sandboxing, and are covered by the existing
+  `snapclient-manager-*.service` systemctl glob. Their configs live in
+  `/etc/snapclient-manager/dsp/`, inside the existing backup.
+- **The CamillaDSP WebSocket** listens on `127.0.0.1` only (ports
+  18740–18747) and has no authentication of its own: any local process can
+  change the DSP's volume, mute or config through it. That is the same
+  trust boundary as the snapserver JSON-RPC port. The manager's own API in
+  front of it (`/api/dsp/*`) requires the usual login.
+- **Generated configs** come only from validated numbers and enums (zod,
+  `server/src/dsp/schema.ts`); the only free text in them is the instance
+  name in the `title` field, written as a JSON string (the config file is
+  JSON, which is valid YAML), so it cannot break out of that field. Every
+  config is run through `camilladsp --check` before it is written.
+
 ### The systemd sandbox (`snapmanager.service`'s own unit)
 
 ```

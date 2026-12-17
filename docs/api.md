@@ -242,7 +242,7 @@ empty array.
 
 ### `GET /api/diagnostics` — AUTH
 
-Runs five self-diagnostics checks and returns only *findings* (things to
+Runs six self-diagnostics checks and returns only *findings* (things to
 fix). A fully healthy system returns an empty `findings` array.
 
 Hand-read. Response:
@@ -262,7 +262,9 @@ Hand-read. Response:
 ```
 
 Categories: `unmanaged-config`, `orphaned-unit`, `fifo-no-producer`,
-`snapserver-down`, `port-occupied`. Severities: `info` | `warning` |
+`snapserver-down`, `port-occupied`, `dsp-problem` (DSP is on for some
+output but CamillaDSP is missing, the ALSA loopback is not loaded, or a DSP
+unit has failed; only checked when at least one output uses DSP). Severities: `info` | `warning` |
 `error`. `repairAction.kind` is `endpoint` (with `method`/`endpoint`/optional `body`) or `manual` (with `instructions`). It may be absent.
 
 ---
@@ -917,6 +919,10 @@ state for the instance (`{ status, path, port, dev, pcm, at }`) or `null`.
 for legacy rows, the port's current card number for physical rows, or `null`
 when the DAC is missing.
 
+`GET /api/snapclient-instances` also adds `"dsp": { "enabled": true, "status": "active" }`
+to each instance: whether DSP is on for it and the systemd state of its
+DSP unit, `"status": "disabled"` when DSP is off (see the DSP section below).
+
 ### `GET /api/snapclient-instances/devices` — AUTH
 
 Lists detected audio output devices (ALSA `aplay -l` plus `/proc/asound`),
@@ -1202,6 +1208,168 @@ Response: the control re-read after the write.
 
 Errors: `400` when the control lacks the needed capability, the item is
 unknown or the channel count is wrong; `404` for an unknown control.
+
+---
+
+## DSP — `server/src/routes/dsp.ts` (mount `/api/dsp`, ALL AUTH)
+
+Per-output sound processing with [CamillaDSP](https://github.com/HEnquist/camilladsp).
+When DSP is on for an instance, snapclient plays into an ALSA loopback
+substream (`hw:CARD=Loopback,DEV=1,SUBDEV=<n>`) and a CamillaDSP unit,
+`snapclient-manager-<id>-dsp.service` (user `snapaudio`), captures the other
+end, processes it and plays to the instance's sound card. Its config is
+generated at `/etc/snapclient-manager/dsp/<id>.yml`; its WebSocket listens
+on `127.0.0.1:<18740 + n>`. At most 8 outputs can use DSP (the loopback has
+8 substreams). Design: `docs/superpowers/specs/2026-12-16-camilladsp-integration-design.md`.
+
+Errors: `400` with `code: "VALIDATION_ERROR"` for a bad body, `400` with
+`code: "CONFIG_REJECTED"` when `camilladsp --check` rejects the generated
+config (nothing is changed), `404` for an unknown instance or preset, `409`
+for a state conflict (CamillaDSP not installed, loopback not loaded, all 8 substreams in use,
+DSP off for live control, duplicate preset name, uninstall while in use).
+
+The `DspSettings` shape (all fields required; bounds are enforced):
+
+```json
+{
+  "channelMode": "stereo",
+  "preampMode": "auto",
+  "preampDb": 0,
+  "eq": [ { "id": "b1", "enabled": true, "type": "peaking", "freq": 63, "gain": -5.5, "q": 3.2 } ],
+  "crossover": {
+    "highpass": { "enabled": false, "freq": 80, "order": 4 },
+    "lowpass": { "enabled": false, "freq": 80, "order": 4 }
+  },
+  "channels": [
+    { "trimDb": 0, "delayMs": 0, "invert": false, "mute": false },
+    { "trimDb": 0, "delayMs": 0, "invert": false, "mute": false }
+  ],
+  "limiter": { "enabled": true, "clipLimitDb": -0.5, "softClip": false },
+  "samplerate": 48000,
+  "chunksize": 1024,
+  "latencyOffsetMs": 0
+}
+```
+
+`channelMode`: `stereo` | `mono` | `left` | `right` | `swap`. Band `type`:
+`peaking` | `lowshelf` | `highshelf` | `lowpass` | `highpass` | `notch`;
+`freq` 10–24000 Hz and below Nyquist, `gain` ±24 dB, `q` 0.1–20, at most 20
+bands. Crossover `order`: 2 | 4 | 8 (Linkwitz-Riley). `trimDb` −40..12,
+`delayMs` 0–500, `preampDb` −40..12, `clipLimitDb` −20..0. `samplerate`:
+44100 | 48000 | 96000. `chunksize`: 512 | 1024 | 2048. `latencyOffsetMs`
+−100..500. The latency passed to snapclient is
+`ceil(1000 × 2 × chunksize / samplerate) + latencyOffsetMs` (at least 0).
+
+### `GET /api/dsp/status` — AUTH
+
+```json
+{ "installed": true, "version": "4.1.3", "latestVersion": "4.1.3", "updateAvailable": false, "arch": "linux-aarch64", "loopbackLoaded": true, "loopbackConfigured": true, "enabledCount": 1, "maxInstances": 8 }
+```
+
+`arch` is `null` on a processor CamillaDSP publishes no build for.
+`latestVersion` is the newest 4.x release on GitHub (cached for an hour),
+`null` when it could not be fetched.
+
+### `POST /api/dsp/install` — AUTH
+
+Starts a background job (`202 { "jobId", "label" }`, poll
+`GET /api/system/jobs/:id`; `409` if another job runs) that downloads the
+CamillaDSP 4.x release for this processor, checks its SHA-256 when GitHub
+lists one, installs it to `/usr/local/bin/camilladsp`, sets up the
+`snd-aloop` module (loaded now when possible, and at every boot), then
+restarts every DSP output. Also used to update or reinstall.
+
+### `POST /api/dsp/uninstall` — AUTH
+
+Job that removes the binary and the module files. `409` while any output
+still has DSP on.
+
+### `GET /api/dsp/instances/:id` — AUTH
+
+```json
+{ "instanceId": "<uuid>", "instanceName": "Kitchen", "enabled": true, "settings": { "...": "DspSettings" }, "subdevice": 0, "port": 18740, "latencyMs": 43, "unitStatus": "active", "autoPreampDb": -3 }
+```
+
+An instance that never had DSP returns `enabled: false` and default settings.
+
+### `PUT /api/dsp/instances/:id` — AUTH — **Zod** (`updateDspBodySchema`)
+
+Body `{ "enabled": boolean, "settings": DspSettings }`. Validates the
+generated config with `camilladsp --check`, writes it, then: turning on
+assigns a loopback substream, writes and starts the DSP unit and moves
+snapclient onto the loopback; turning off stops and removes the unit and
+moves snapclient back to the card. A change while on is applied with a
+WebSocket `Reload` (falling back to a unit restart; a new sample rate or
+chunk size always restarts the unit), and snapclient is restarted only when
+its latency or sample rate changes. If the DSP unit fails to start when
+turning on, DSP is left off and the error is returned. Returns the updated
+instance view.
+
+### `GET /api/dsp/instances/:id/live` — AUTH
+
+```json
+{ "running": true, "state": "Running", "volumeDb": -12, "mute": false, "processingLoad": 3.4, "clippedSamples": 0 }
+```
+
+`running: false` and `null` fields when CamillaDSP cannot be reached.
+
+### `GET /api/dsp/instances/:id/levels` — AUTH via `authenticateTokenOrSseTicket`
+
+Server-sent events for the meters. Like `/api/events`, a browser passes a
+single-use `?ticket=` from `POST /api/auth/sse-ticket`. Events:
+`levels` (every 200 ms, dBFS per channel:
+`{ "capturePeak": [], "captureRms": [], "playbackPeak": [], "playbackRms": [] }`),
+`state` (every second, the `live` shape) and `dsp-error` (`{ "message" }`,
+the stream keeps retrying). `409` when DSP is off.
+
+### `POST /api/dsp/instances/:id/volume` — AUTH — **Zod** (`volumeBodySchema`)
+
+Body `{ "db": number }` (−60..12). Sets CamillaDSP's main volume at once.
+
+### `POST /api/dsp/instances/:id/mute` — AUTH — **Zod** (`muteBodySchema`)
+
+Body `{ "mute": boolean }`.
+
+### `POST /api/dsp/instances/:id/:action` — AUTH — **Zod** (`dspActionParamsSchema`)
+
+`action`: `start` | `stop` | `restart` on the DSP unit. `409` when DSP is off.
+
+### `GET /api/dsp/instances/:id/logs` — AUTH
+
+`{ "logs": "<journal lines>" }` for the DSP unit.
+
+### `POST /api/dsp/response` — AUTH — **Zod** (`responseBodySchema`)
+
+Body `{ "settings": DspSettings }`. Returns the frequency response of the
+EQ and crossover (256 log-spaced points, 20 Hz–20 kHz), its peak and the
+automatic preamp: `{ "points": [ { "f": 20, "db": 0.1 } ], "peakDb": 2.9, "autoPreampDb": -3 }`.
+
+### `POST /api/dsp/import/rew` — AUTH — **Zod** (`rewImportBodySchema`)
+
+Body `{ "text": string }` (≤ 64 KiB): a REW "Filter Settings" export or an
+Equalizer APO config. Returns `{ "bands": [...], "preampDb"?: number, "warnings": [...] }`.
+Lines it cannot use are listed in `warnings`.
+
+### `GET /api/dsp/presets` — AUTH
+
+`{ "presets": [ { "id", "name", "settings", "createdAt" } ] }`. A preset
+holds the sound only: `samplerate`, `chunksize` and `latencyOffsetMs` stay
+with the output.
+
+### `POST /api/dsp/presets` — AUTH — **Zod** (`presetBodySchema`)
+
+Body `{ "name": string, "settings": DspSettings }` (hardware fields are
+dropped). `201 { "preset" }`; `409` when the name exists (case-insensitive).
+
+### `PUT /api/dsp/presets/:id` — AUTH — **Zod** (`presetBodySchema`)
+
+Same body. `{ "preset" }`, or `404`.
+
+### `DELETE /api/dsp/presets/:id` — AUTH
+
+`{ "ok": true }`, or `404`.
+
+---
 
 ## Snapshots — `server/src/routes/snapshot.ts` (mount `/api/snapshots`, ALL AUTH)
 

@@ -25,7 +25,8 @@ export type DiagnosticCategory =
   | 'orphaned-unit'
   | 'fifo-no-producer'
   | 'snapserver-down'
-  | 'port-occupied';
+  | 'port-occupied'
+  | 'dsp-problem';
 
 export type DiagnosticSeverity = 'info' | 'warning' | 'error';
 
