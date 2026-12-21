@@ -12,10 +12,10 @@
     "format:check": "prettier --check \"server/src/**/*.ts\" \"client/src/**/*.{ts,vue}\""
   },
   "devDependencies": {
-    "eslint": "^10.16.0",
+    "eslint": "^10.17.0",
     "eslint-plugin-vue": "^10.13.0",
-    "prettier": "^3.10.1",
-    "typescript-eslint": "^8.74.0",
+    "prettier": "^3.10.3",
+    "typescript-eslint": "^8.76.0",
     "vue-eslint-parser": "^10.5.1"
   }
 }
