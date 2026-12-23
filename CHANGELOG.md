@@ -8,6 +8,17 @@ each `release.yml` run (see .github/workflows/release.yml) -- do not hand
 edit entries below; amend the source commit message instead and
 regenerate.
 
+## [0.10.0] - 2026-12-23
+
+### 🚀 Features
+
+- *(dsp)* Play sound changes as they are made
+
+### 🐛 Bug Fixes
+
+- *(snapclient)* Reject host IDs and hosts that are not a single argument
+- *(client)* Keep the instance modal buttons on screen
+- *(system)* Use the openSUSE origin for the myMPD APT source
 ## [0.9.1] - 2026-12-17
 
 ### 🐛 Bug Fixes
