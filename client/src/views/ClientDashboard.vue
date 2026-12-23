@@ -493,17 +493,19 @@ onMounted(async () => {
 
       <!-- ── Create / Edit Modal ─────────────────────────────────────── -->
       <Transition enter-active-class="transition ease-out duration-200" enter-from-class="opacity-0" enter-to-class="opacity-100" leave-active-class="transition ease-in duration-150" leave-from-class="opacity-100" leave-to-class="opacity-0">
-        <div v-if="showModal" class="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <!-- Below lg the sticky header (h-14) paints over the page, so keep clear of it. -->
+        <div v-if="showModal" class="fixed inset-0 z-50 flex items-center justify-center p-4 pt-[4.5rem] lg:pt-4">
           <div class="absolute inset-0 bg-black/70 backdrop-blur-sm" @click="closeModal"></div>
-          <div class="relative bg-brand-bg border border-line rounded-2xl shadow-2xl w-full max-w-lg animate-in zoom-in-95 duration-200">
-            <div class="flex items-center justify-between px-6 py-4 border-b border-line">
+          <div data-test="instance-modal" class="relative flex flex-col max-h-full bg-brand-bg border border-line rounded-2xl shadow-2xl w-full max-w-lg animate-in zoom-in-95 duration-200">
+            <div class="shrink-0 flex items-center justify-between px-6 py-4 border-b border-line">
               <h3 class="text-sm font-semibold text-text-main">{{ editingInstance ? t('clientDashboard.editInstance') : t('clientDashboard.newInstance') }}</h3>
               <button @click="closeModal" class="p-1.5 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg hover:bg-line text-text-muted hover:text-text-main transition-colors" :aria-label="t('clientDashboard.close')">
                 <span class="material-symbols-outlined text-[1.1rem]">close</span>
               </button>
             </div>
 
-            <div class="p-6 space-y-4">
+            <!-- Only the fields scroll; the title and buttons stay in view. -->
+            <div class="min-h-0 overflow-y-auto overscroll-contain p-6 space-y-4">
               <!-- Name -->
               <div>
                 <label class="text-[10px] font-semibold text-text-muted uppercase tracking-wider block mb-1.5">{{ t('clientDashboard.instanceName') }}</label>
@@ -578,7 +580,7 @@ onMounted(async () => {
               </div>
             </div>
 
-            <div class="flex gap-3 px-6 pb-6">
+            <div class="shrink-0 flex gap-3 px-6 py-4 border-t border-line">
               <button @click="closeModal" class="flex-1 py-3 bg-inset hover:bg-line text-text-muted hover:text-text-main border border-line rounded-xl text-xs font-semibold transition-all">{{ t('clientDashboard.cancel') }}</button>
               <button @click="submitForm" :disabled="!canSave" class="flex-1 py-3 bg-brand-primary hover:bg-brand-primary/80 text-white rounded-xl text-xs font-semibold transition-all shadow-xl shadow-brand-primary/30 border border-brand-primary/50 disabled:opacity-50 active:scale-95">
                 {{ editingInstance ? t('clientDashboard.saveChanges') : t('clientDashboard.createInstance') }}
