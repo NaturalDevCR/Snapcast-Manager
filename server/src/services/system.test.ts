@@ -1030,7 +1030,7 @@ test('installMympd() fetches the OBS repo GPG key over HTTPS (no `curl` shell-ou
     const service = freshService();
     await service.installPackage('mympd');
 
-    assert.ok(fetchCalls.some(u => u === 'https://download.opensuse.org/repositories/home:/jcorporation/Debian_12/Release.key'));
+    assert.ok(fetchCalls.some(u => u === 'https://downloadcontent.opensuse.org/repositories/home:/jcorporation/Debian_12/Release.key'));
 
     const gpgCall = calls.find(c => c.bin === 'gpg');
     assert.ok(gpgCall, 'expected gpg --dearmor to be invoked');
@@ -1048,7 +1048,7 @@ test('installMympd() fetches the OBS repo GPG key over HTTPS (no `curl` shell-ou
     const sourcesInstall = installedFiles.find(f => f.destPath === '/etc/apt/sources.list.d/mympd.list');
     assert.ok(sourcesInstall, 'expected a sources.list.d entry to be installed');
     const sourcesText = (sourcesInstall!.content as Buffer).toString('utf-8');
-    assert.match(sourcesText, /^deb \[signed-by=\/etc\/apt\/keyrings\/mympd\.gpg\] https:\/\/download\.opensuse\.org\/repositories\/home:\/jcorporation\/Debian_12\/ \/$/m);
+    assert.equal(sourcesText, 'deb [signed-by=/etc/apt/keyrings/mympd.gpg] https://downloadcontent.opensuse.org/repositories/home:/jcorporation/Debian_12/ /\n');
   } finally {
     restoreCpCapture();
     restoreRun();
@@ -1150,6 +1150,72 @@ test('updatePackage() generic branch (ffmpeg) runs apt update + --only-upgrade v
     restoreSudo();
     restoreBackup();
   }
+});
+
+test('updatePackage("mympd") migrates the managed OBS source before refreshing APT and only writes it once', async (t) => {
+  const sourcePath = '/etc/apt/sources.list.d/mympd.list';
+  let source = '# myMPD\ndeb [signed-by=/etc/apt/keyrings/mympd.gpg] https://download.opensuse.org/repositories/home:/jcorporation/Debian_13/ /\n';
+  const updatedSource = source.replace('download.opensuse.org', 'downloadcontent.opensuse.org');
+  let stagedPath: string;
+  let stagedSource: string;
+  const commands: string[] = [];
+  t.after(stubModuleFn(filesModule, 'readTextFile', async (filePath: string) => {
+    assert.equal(filePath, sourcePath);
+    return source;
+  }));
+  t.after(stubModuleFn(filesModule, 'installPrivilegedFile', async (filePath: string, content: string, opts: unknown) => {
+    assert.equal(path.dirname(filePath), path.dirname(sourcePath));
+    assert.notEqual(filePath, sourcePath);
+    assert.deepEqual(opts, { mode: 0o644 });
+    stagedPath = filePath;
+    stagedSource = content;
+  }));
+  t.after(stubNeedsSudo(true));
+  t.after(stubNoBackup());
+  t.after(stubRun(async (bin, args) => {
+    assert.equal(bin, 'sudo');
+    if (args[0] === 'mv') {
+      assert.deepEqual(args, ['mv', '-T', stagedPath, sourcePath]);
+      source = stagedSource;
+      commands.push('replace source');
+    } else if (args[0] === 'apt-get') {
+      assert.deepEqual(args, ['apt-get', 'update']);
+      assert.equal(source, updatedSource);
+      commands.push('update');
+    } else {
+      assert.equal(args[0], 'DEBIAN_FRONTEND=noninteractive');
+      assert.ok(args.includes('--only-upgrade'));
+      assert.equal(args.at(-1), 'mympd');
+      commands.push('upgrade');
+    }
+    return { stdout: '', stderr: '' };
+  }));
+
+  const service = freshService();
+  await service.updatePackage('mympd');
+  await service.updatePackage('mympd');
+  assert.deepEqual(commands, ['replace source', 'update', 'upgrade', 'update', 'upgrade']);
+});
+
+test('updatePackage("mympd") accepts a missing or custom source without replacing it', async (t) => {
+  const calls: Call[] = [];
+  let hasSource = false;
+  t.after(stubModuleFn(filesModule, 'readTextFile', async () => {
+    if (!hasSource) throw Object.assign(new Error('missing source'), { code: 'ENOENT' });
+    return 'deb [signed-by=/etc/apt/keyrings/local.gpg] https://example.org/mympd/ /\n';
+  }));
+  t.after(stubModuleFn(filesModule, 'installPrivilegedFile', async () => assert.fail('custom sources must not be rewritten')));
+  t.after(stubRunRecording(calls));
+  t.after(stubNeedsSudo(false));
+  t.after(stubNoBackup());
+
+  const service = freshService();
+  await service.updatePackage('mympd');
+  hasSource = true;
+  await service.updatePackage('mympd');
+  assert.deepEqual(calls.map(call => [call.bin, call.args[0]]), [
+    ['apt-get', 'update'], ['apt-get', 'install'], ['apt-get', 'update'], ['apt-get', 'install'],
+  ]);
 });
 
 test('uninstallPackage("snapclient") stops/disables the systemd service then dpkg --purge via argv, unprefixed when needsSudo() is false', async () => {

@@ -1,8 +1,10 @@
 <script setup lang="ts">
 // Per-instance DSP editor: turn DSP on, shape the sound (EQ, channels,
 // crossover, preamp, limiter), watch live levels and volume, manage presets
-// and import REW / Equalizer APO filters. Nothing reaches CamillaDSP until
-// Save, except the live volume and mute, which act at once.
+// and import REW / Equalizer APO filters. While DSP is on, every sound change
+// is heard at once; Save keeps it, and Revert or leaving the page brings the
+// saved sound back. Turning DSP on or off, the sample rate, the buffer and the
+// latency offset wait for Save, because they restart audio.
 
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
@@ -21,6 +23,7 @@ import Skeleton from '../components/ui/Skeleton.vue';
 import ResponseCurve from '../components/dsp/ResponseCurve.vue';
 import LevelMeter from '../components/dsp/LevelMeter.vue';
 import NumField from '../components/dsp/NumField.vue';
+import { createLivePreview } from '../components/dsp/livePreview';
 import { bandHasGain } from '../components/dsp/curveMath';
 import { previewResponse } from '../components/dsp/responseMath';
 import { openLevelStream, useDspStore } from '../stores/dsp';
@@ -85,18 +88,74 @@ async function save() {
   if (!settings.value) return;
   saving.value = true;
   try {
+    // A draft arriving after the save would replace what was just saved.
+    await preview.settle();
     adopt(await dsp.saveInstance(id.value, { enabled: enabled.value, settings: settings.value }));
+    preview.setPlaying(savedSound());
+    liveError.value = '';
     ui.showToast(t('dsp.saved'), 'success');
     void dsp.fetchStatus();
   } catch (err) {
     ui.showToast(t('dsp.saveFailed') + errText(err), 'error', 8000);
+    preview.setPlaying(null);
   } finally {
     saving.value = false;
+    playDraft();
   }
 }
 
 function revert() {
   if (view.value) adopt(view.value);
+}
+
+// ── live changes ───────────────────────────────────────────────────────
+const liveError = ref('');
+const preview = createLivePreview(
+  // The instance shown, not the route's: this still runs while leaving.
+  s => dsp.previewInstance(view.value!.instanceId, s),
+  err => (liveError.value = err ? errText(err) : ''),
+);
+
+type HardwareSettings = Pick<DspSettings, 'samplerate' | 'chunksize' | 'latencyOffsetMs'>;
+const hardwareOf = ({ samplerate, chunksize, latencyOffsetMs }: DspSettings): HardwareSettings => ({
+  samplerate,
+  chunksize,
+  latencyOffsetMs,
+});
+
+const savedSound = (): DspSettings => ({ ...soundOnly(view.value!.settings), ...hardwareOf(view.value!.settings) });
+const draftSound = (): DspSettings => ({ ...soundOnly(settings.value!), ...hardwareOf(view.value!.settings) });
+
+const liveOn = computed(() => !!view.value?.enabled && enabled.value);
+const waitsForSave = computed(
+  () =>
+    !!view.value &&
+    !!settings.value &&
+    JSON.stringify(hardwareOf(settings.value)) !== JSON.stringify(hardwareOf(view.value.settings)),
+);
+
+function playDraft() {
+  if (liveOn.value && settings.value && !saving.value) preview.push(draftSound());
+}
+
+watch([settings, enabled], playDraft, { deep: true });
+
+const unsavedText = computed(() => {
+  if (!liveOn.value) return t('dsp.unsavedChanges');
+  if (liveError.value) return t('dsp.liveFailed', { error: liveError.value });
+  return waitsForSave.value ? t('dsp.waitsForSave') : t('dsp.liveUnsaved');
+});
+
+/** Closing the tab: no time to queue, so the saved sound goes straight out. */
+function onPageHide() {
+  if (!view.value?.enabled || preview.isPlaying(savedSound())) return;
+  void dsp.previewInstance(view.value.instanceId, savedSound(), { keepalive: true }).catch(() => {});
+  preview.setPlaying(null);
+}
+
+/** Back from the browser's page cache, with the draft still on screen. */
+function onPageShow(ev: PageTransitionEvent) {
+  if (ev.persisted) playDraft();
 }
 
 const notInstalled = computed(() => dsp.status !== null && !dsp.status.installed && !view.value?.enabled);
@@ -218,7 +277,13 @@ async function startLive() {
 }
 
 function applyLive(s: DspLiveState) {
+  const started = s.running && !live.value?.running;
   live.value = s;
+  if (started) {
+    // A DSP that (re)started plays its saved config, not the draft.
+    preview.setPlaying(null);
+    playDraft();
+  }
   if (s.volumeDb !== null && Date.now() - volumeTouched > 1500) volume.value = s.volumeDb;
 }
 
@@ -253,6 +318,7 @@ async function restart() {
     await dsp.control(id.value, 'restart');
     ui.showToast(t('dsp.restarted'), 'success');
     view.value = await dsp.fetchInstance(id.value);
+    live.value = null;
     void startLive();
   } catch (err) {
     ui.showToast(errText(err), 'error');
@@ -375,11 +441,16 @@ function beforeUnload(ev: BeforeUnloadEvent) {
 
 onMounted(async () => {
   window.addEventListener('beforeunload', beforeUnload);
+  window.addEventListener('pagehide', onPageHide);
+  window.addEventListener('pageshow', onPageShow);
   await load();
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', beforeUnload);
+  window.removeEventListener('pagehide', onPageHide);
+  window.removeEventListener('pageshow', onPageShow);
+  if (view.value?.enabled) preview.push(savedSound());
   stopLive();
   if (volumeTimer) clearTimeout(volumeTimer);
 });
@@ -703,7 +774,12 @@ const fmtDb = (v: number) => {
           :aria-hidden="!dirty"
         >
           <div class="mx-auto flex max-w-6xl items-center justify-end gap-3">
-            <span class="mr-auto text-sm text-text-muted">{{ t('dsp.unsavedChanges') }}</span>
+            <span
+              class="mr-auto min-w-0 text-sm"
+              :class="liveOn && liveError ? 'text-warning' : 'text-text-muted'"
+              role="status"
+              data-testid="dsp-unsaved"
+            >{{ unsavedText }}</span>
             <Button variant="ghost" :disabled="saving || !dirty" @click="revert">{{ t('dsp.revert') }}</Button>
             <Button :loading="saving" :disabled="!dirty" data-testid="dsp-save" @click="save">{{ t('dsp.save') }}</Button>
           </div>

@@ -34,7 +34,7 @@ import { buildCamillaConfig, serializeCamillaConfig, dspLatencyMs, dspPort } fro
 import { computeResponse, autoPreampDb } from '../dsp/response';
 import { DSP_MAX_SUBDEVICES } from '../dsp/defaults';
 import { getDspRow, parseStoredSettings, dspRouteFor, type DspRow } from '../dsp/route';
-import { sendCommand, readLiveState, LevelStream, CamillaUnavailableError } from '../dsp/wsClient';
+import { sendCommand, readLiveState, LevelStream, CamillaError, CamillaUnavailableError } from '../dsp/wsClient';
 import { DspConflictError, DspConfigRejectedError } from '../dsp/errors';
 import type {
   DspActionName,
@@ -177,6 +177,20 @@ function toPreset(row: PresetRow): DspPreset {
 }
 
 export class DspService {
+  /** Last queued change per instance; see serialize(). */
+  private readonly queues = new Map<string, Promise<unknown>>();
+
+  /** Runs changes to one instance in the order they arrived, never two at once. */
+  private serialize<T>(id: string, task: () => Promise<T>): Promise<T> {
+    const result = (this.queues.get(id) ?? Promise.resolve()).then(task);
+    const settled = result.catch(() => {});
+    this.queues.set(id, settled);
+    void settled.then(() => {
+      if (this.queues.get(id) === settled) this.queues.delete(id);
+    });
+    return result;
+  }
+
   private runPrivileged(argv: string[]) {
     return needsSudo() ? run('sudo', argv) : run(argv[0], argv.slice(1));
   }
@@ -269,25 +283,65 @@ export class DspService {
   }
 
   /**
-   * Applies a changed config to a running DSP: Reload over the WebSocket,
-   * else restart. A physical-port DSP runs a copy of the config made at
-   * start, which Reload would read again unchanged, so it always restarts.
+   * Swaps the filters, mixers and pipeline of a running DSP, without touching
+   * its files. `devices` is taken from the config it is running, so CamillaDSP
+   * never reopens the sound card (it updates the filters in place), and a
+   * physical-port DSP keeps the PCM resolved at its last start.
    */
-  private async reloadOrRestart(instance: Instance, subdevice: number): Promise<void> {
-    const id = instance.id;
-    if (isPhysical(instance)) {
-      await systemdControl(this.unit(id), 'restart');
-      return;
-    }
+  private async applyLive(instance: Instance, settings: DspSettings, subdevice: number): Promise<void> {
+    const port = dspPort(subdevice);
+    const text = await sendCommand<string>(port, 'GetConfigJson');
+    // "null" while CamillaDSP waits for a config or for its devices.
+    const running = JSON.parse(text ?? 'null') as { devices?: unknown } | null;
+    if (!running?.devices) throw new CamillaUnavailableError('CamillaDSP is not processing audio');
+    const next = buildCamillaConfig(settings, { subdevice, playbackDevice: '', title: instance.name });
+    await sendCommand(port, { SetConfigJson: JSON.stringify({ ...next, devices: running.devices }) });
+  }
+
+  /**
+   * Applies a changed config to a running DSP over the WebSocket, else
+   * restarts it. A physical-port DSP runs a copy of the config made at start,
+   * which Reload would read again unchanged, so it gets the new config itself.
+   */
+  private async reloadOrRestart(instance: Instance, settings: DspSettings, subdevice: number): Promise<void> {
     try {
-      await sendCommand(dspPort(subdevice), 'Reload');
+      if (isPhysical(instance)) await this.applyLive(instance, settings, subdevice);
+      else await sendCommand(dspPort(subdevice), 'Reload');
     } catch (err) {
       log.info({ err }, 'DSP reload over WebSocket failed; restarting the unit');
-      await systemdControl(this.unit(id), 'restart');
+      await systemdControl(this.unit(instance.id), 'restart');
     }
   }
 
-  async update(id: string, input: UpdateDspInput): Promise<DspInstanceView | null> {
+  /**
+   * Plays a draft on the running DSP without saving it: the stored settings
+   * come back on the next restart, or when they are sent here again. The
+   * sample rate, chunk size and latency offset of the draft are ignored, as
+   * those only change on save. False: no such instance.
+   */
+  preview(id: string, draft: DspSettings): Promise<boolean> {
+    return this.serialize(id, async () => {
+      const instance = snapclientInstanceService.getInstance(id);
+      if (!instance) return false;
+      const row = getDspRow(id);
+      if (row?.enabled !== 1 || row.subdevice === null) throw new DspConflictError('DSP is off for this zone');
+      const { samplerate, chunksize, latencyOffsetMs } = this.settingsOf(row);
+      try {
+        await this.applyLive(instance, { ...draft, samplerate, chunksize, latencyOffsetMs }, row.subdevice);
+      } catch (err) {
+        if (err instanceof CamillaUnavailableError) throw new DspConflictError('DSP is not running');
+        if (err instanceof CamillaError) throw new DspConfigRejectedError(err.message);
+        throw err;
+      }
+      return true;
+    });
+  }
+
+  update(id: string, input: UpdateDspInput): Promise<DspInstanceView | null> {
+    return this.serialize(id, () => this.applyUpdate(id, input));
+  }
+
+  private async applyUpdate(id: string, input: UpdateDspInput): Promise<DspInstanceView | null> {
     const instance = snapclientInstanceService.getInstance(id);
     if (!instance) return null;
     const row = getDspRow(id);
@@ -337,7 +391,7 @@ export class DspService {
     const deviceChanged = previous.samplerate !== settings.samplerate || previous.chunksize !== settings.chunksize;
     const routeChanged = deviceChanged || dspLatencyMs(previous) !== dspLatencyMs(settings);
     if (deviceChanged) await systemdControl(unit, 'restart');
-    else await this.reloadOrRestart(instance, subdevice);
+    else await this.reloadOrRestart(instance, settings, subdevice);
     if (routeChanged) await snapclientInstanceService.applyRouting(id);
     return this.view(instance, getDspRow(id));
   }

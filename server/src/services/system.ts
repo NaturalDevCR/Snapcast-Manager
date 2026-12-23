@@ -34,6 +34,13 @@ const BUILD_RUN_OPTS: RunOptions = { maxBuffer: 50 * 1024 * 1024, timeoutMs: 20 
 // updateNodeJs()'s fetch target updated by Task 17).
 const FETCH_TIMEOUT_MS = 10_000;
 
+const MYMPD_APT_SOURCE_PATH = '/etc/apt/sources.list.d/mympd.list';
+const MYMPD_APT_KEYRING_PATH = '/etc/apt/keyrings/mympd.gpg';
+const MYMPD_APT_SOURCE_OPTIONS = `deb [signed-by=${MYMPD_APT_KEYRING_PATH}]`;
+const MYMPD_OBS_PATH = '/repositories/home:/jcorporation/';
+// Use the OBS origin so package downloads and signed metadata stay in sync.
+const MYMPD_OBS_ORIGIN = `https://downloadcontent.opensuse.org${MYMPD_OBS_PATH}`;
+
 export type PackageName = 'snapserver' | 'snapclient' | 'ffmpeg' | 'shairport-sync' | 'snap-ctrl' | 'node' | 'mpd' | 'mympd';
 
 // Updated through `apt-get`, so apt alone knows whether an update exists. This
@@ -456,7 +463,7 @@ export class SystemService {
     if (!repoDir) {
       throw new Error(`Unsupported distro for automatic myMPD install (ID=${id}, VERSION_ID=${versionId}). See https://jcorporation.github.io/myMPD/#/010-installation`);
     }
-    const baseUrl = `https://download.opensuse.org/repositories/home:/jcorporation/${repoDir}`;
+    const baseUrl = `${MYMPD_OBS_ORIGIN}${repoDir}`;
 
     jobService.log('Updating package lists...');
     await apt.update();
@@ -476,11 +483,11 @@ export class SystemService {
     const armoredKey = await keyResponse.text();
     const dearmoredKey = await this.dearmorGpgKey(armoredKey);
     jobService.log('Installing myMPD APT keyring...');
-    await installPrivilegedFile('/etc/apt/keyrings/mympd.gpg', dearmoredKey, { mode: 0o644 });
+    await installPrivilegedFile(MYMPD_APT_KEYRING_PATH, dearmoredKey, { mode: 0o644 });
 
-    const repoLine = `deb [signed-by=/etc/apt/keyrings/mympd.gpg] ${baseUrl}/ /\n`;
+    const repoLine = `${MYMPD_APT_SOURCE_OPTIONS} ${baseUrl}/ /\n`;
     jobService.log('Adding myMPD APT repository...');
-    await installPrivilegedFile('/etc/apt/sources.list.d/mympd.list', repoLine, { mode: 0o644 });
+    await installPrivilegedFile(MYMPD_APT_SOURCE_PATH, repoLine, { mode: 0o644 });
 
     jobService.log('Updating package lists...');
     await apt.update();
@@ -494,6 +501,34 @@ export class SystemService {
     const msg = 'myMPD installed and started successfully.';
     jobService.log(msg);
     return msg;
+  }
+
+  private async migrateMympdAptSource(): Promise<void> {
+    let source: string;
+    try {
+      source = await readTextFile(MYMPD_APT_SOURCE_PATH);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
+      throw err;
+    }
+
+    const legacyPrefix = `${MYMPD_APT_SOURCE_OPTIONS} https://download.opensuse.org${MYMPD_OBS_PATH}`;
+    const originPrefix = `${MYMPD_APT_SOURCE_OPTIONS} ${MYMPD_OBS_ORIGIN}`;
+    const updatedSource = source.split('\n').map(line =>
+      line.startsWith(legacyPrefix) ? originPrefix + line.slice(legacyPrefix.length) : line,
+    ).join('\n');
+    if (source === updatedSource) return;
+
+    jobService.log('Switching the managed myMPD APT source to the openSUSE origin...');
+    // Stage beside the active source so a failed write leaves it intact.
+    const stagedPath = `${MYMPD_APT_SOURCE_PATH}.${crypto.randomUUID()}.save`;
+    try {
+      await installPrivilegedFile(stagedPath, updatedSource, { mode: 0o644 });
+      await this.runPrivileged(['mv', '-T', stagedPath, MYMPD_APT_SOURCE_PATH]);
+    } catch (err) {
+      await this.runPrivileged(['rm', '-f', stagedPath]).catch(() => undefined);
+      throw err;
+    }
   }
 
   updatePackage(pkg: PackageName, clean: boolean = false): Promise<string> {
@@ -524,6 +559,9 @@ export class SystemService {
       return this.updateSnapclientFromGitHub(clean);
     }
 
+    if (pkg === 'mympd') {
+      await this.migrateMympdAptSource();
+    }
     jobService.log('Updating package lists...');
     await apt.update();
     jobService.log(`Upgrading ${pkg}...`);
@@ -587,7 +625,7 @@ export class SystemService {
       jobService.log('Removing mympd package...');
       await apt.remove(['mympd']);
       jobService.log('Removing myMPD APT repository files...');
-      await this.runPrivileged(['rm', '-f', '/etc/apt/sources.list.d/mympd.list', '/etc/apt/keyrings/mympd.gpg']);
+      await this.runPrivileged(['rm', '-f', MYMPD_APT_SOURCE_PATH, MYMPD_APT_KEYRING_PATH]);
       const msg = 'myMPD removed successfully.';
       jobService.log(msg);
       return msg;

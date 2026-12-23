@@ -208,7 +208,17 @@ export function createDspRouter(): DspRouter {
     }
   });
 
-  // volume and mute before /:action so they are never read as an action.
+  // preview, volume and mute before /:action so they are never read as an action.
+  router.post('/instances/:id/preview', validate({ body: responseBodySchema }), async (req, res) => {
+    try {
+      const { settings } = (req as ValidatedRequest<{ settings: DspSettings }>).validated.body;
+      if (!(await dspService.preview(String(req.params.id), settings))) return notFound(res);
+      res.json({ ok: true });
+    } catch (err) {
+      sendError(res, err);
+    }
+  });
+
   router.post('/instances/:id/volume', validate({ body: volumeBodySchema }), async (req, res) => {
     try {
       const { db } = (req as ValidatedRequest<{ db: number }>).validated.body;

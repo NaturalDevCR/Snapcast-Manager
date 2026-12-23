@@ -1369,3 +1369,31 @@ test('applyRouting rewrites the env file from the stored DSP route and restarts 
     restore();
   }
 });
+
+test('host ID and host must be a single argument: "Pool -> General" is rejected and nothing is saved', async () => {
+  const alsa = twoDacs();
+  const { service } = makeService(alsa);
+  const calls: Call[] = [];
+  const restore = stubAllPlatformCalls(calls);
+  try {
+    const base = { name: uniqueName('host-id'), host: '127.0.0.1', port: 1704, soundcard: 'hw:CARD=Zz,DEV=0' };
+    const created = await service.createInstance({ ...base, hostId: ' pool-general ', notes: 'Pool -> General' });
+    assert.equal(created.hostId, 'pool-general');
+    const stored = service.getInstance(created.id)!;
+    assert.doesNotMatch(buildEnvContent(stored), /->/, 'notes never reach the command line');
+
+    for (const bad of ['Pool -> General', 'Pool General', '-x', 'a"b', 'a\nb', "a'b", 'a\\b', 'a$b']) {
+      await assert.rejects(service.createInstance({ ...base, name: uniqueName('bad'), hostId: bad }), /Host ID/, bad);
+      await assert.rejects(service.updateInstance(created.id, { hostId: bad }), /Host ID/, bad);
+      await assert.rejects(service.updateInstance(created.id, { host: bad }), /Snapserver host/, bad);
+    }
+    assert.deepEqual(service.getInstance(created.id), stored);
+
+    const cleared = await service.updateInstance(created.id, { hostId: '' });
+    assert.equal(cleared!.hostId, null);
+    await service.deleteInstance(created.id);
+  } finally {
+    restore();
+    alsa.cleanup();
+  }
+});

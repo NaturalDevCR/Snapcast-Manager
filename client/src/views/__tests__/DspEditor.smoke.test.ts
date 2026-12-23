@@ -123,6 +123,113 @@ describe('DspEditor.vue', () => {
     expect(w.get('[data-testid="dsp-latency"]').text()).toBe('63 ms');
   });
 
+  describe('with DSP on', () => {
+    const running = {
+      running: true,
+      state: 'Running',
+      volumeDb: -10,
+      mute: false,
+      processingLoad: 1,
+      clippedSamples: 0,
+    };
+
+    /** API with DSP on; `previews` collects the settings sent to /preview, in order. */
+    function mockRunning(onPreview: () => void = () => {}) {
+      const previews: (typeof settings)[] = [];
+      const calls: string[] = [];
+      let saved = view({ enabled: true, subdevice: 0, port: 18740, latencyMs: 43, unitStatus: 'active' });
+      vi.spyOn(api, 'fetchApi').mockImplementation(async (url: string, opts?: RequestInit) => {
+        calls.push(`${opts?.method ?? 'GET'} ${url}`);
+        if (url === '/dsp/status') return { installed: true, enabledCount: 1, maxInstances: 8 };
+        if (url === '/dsp/presets') return { presets: [] };
+        if (url === '/dsp/instances/z1/live') return running;
+        if (url === '/dsp/instances/z1/preview') {
+          previews.push(JSON.parse(String(opts!.body)).settings);
+          onPreview();
+          return { ok: true };
+        }
+        if (url === '/dsp/instances/z1' && opts?.method === 'PUT') {
+          saved = { ...saved, ...JSON.parse(String(opts.body)) };
+          return JSON.parse(JSON.stringify(saved));
+        }
+        if (url === '/dsp/instances/z1') return JSON.parse(JSON.stringify(saved));
+        throw new Error(`unexpected ${url}`); // the level stream: it retries later
+      });
+      return { previews, calls };
+    }
+
+    const settle = async () => {
+      await new Promise(r => setTimeout(r, 60));
+      await flushPromises();
+    };
+
+    it('plays an edit at once without saving it, and Revert plays the saved sound', async () => {
+      const { previews, calls } = mockRunning();
+      const w = await mountEditor();
+      await settle();
+      previews.length = 0;
+
+      await w.get('[data-testid="add-band"]').trigger('click');
+      await settle();
+      expect(previews).toHaveLength(1);
+      expect(previews[0].eq).toHaveLength(2);
+      expect(calls.some(c => c.startsWith('PUT'))).toBe(false);
+      expect(w.get('[data-testid="dsp-unsaved"]').text()).toBe("You're hearing these changes. Save to keep them.");
+
+      await w.findAll('button').find(b => b.text() === 'Revert')!.trigger('click');
+      await settle();
+      expect(previews).toHaveLength(2);
+      expect(previews[1].eq).toHaveLength(1);
+      w.unmount();
+    });
+
+    it('leaving with unsaved changes plays the saved sound again; after a save there is nothing to undo', async () => {
+      const { previews } = mockRunning();
+      const w = await mountEditor();
+      await settle();
+      await w.get('[data-testid="add-band"]').trigger('click');
+      await settle();
+      previews.length = 0;
+      w.unmount();
+      await settle();
+      expect(previews.map(p => p.eq.length)).toEqual([1]);
+
+      const w2 = await mountEditor();
+      await settle();
+      await w2.get('[data-testid="add-band"]').trigger('click');
+      await settle();
+      previews.length = 0;
+      await w2.get('[data-testid="dsp-save"]').trigger('click');
+      await settle();
+      w2.unmount();
+      await settle();
+      expect(previews).toEqual([]);
+    });
+
+    it('says why when a change cannot be played live', async () => {
+      let fail = false;
+      mockRunning(() => {
+        if (fail) throw new Error('DSP is not running');
+      });
+      const w = await mountEditor();
+      await settle();
+      fail = true;
+      await w.get('[data-testid="add-band"]').trigger('click');
+      await settle();
+      expect(w.get('[data-testid="dsp-unsaved"]').text()).toBe("Couldn't play the changes live: DSP is not running");
+      w.unmount();
+    });
+  });
+
+  it('plays nothing live while DSP is off', async () => {
+    const calls = mockApi();
+    const w = await mountEditor();
+    await w.get('[data-testid="add-band"]').trigger('click');
+    await flushPromises();
+    w.unmount();
+    expect(calls.some(c => c.url.endsWith('/preview'))).toBe(false);
+  });
+
   it('points to the Client page when CamillaDSP is not installed', async () => {
     mockApi({ installed: false, enabledCount: 0, maxInstances: 8 });
     const w = await mountEditor();

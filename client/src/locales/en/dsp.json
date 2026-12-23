@@ -19,7 +19,7 @@
   "openEditorHint": "Install CamillaDSP to use DSP",
 
   "title": "DSP · {name}",
-  "subtitle": "Sound processing for this output, powered by CamillaDSP. Changes apply when you save.",
+  "subtitle": "Sound processing for this output, powered by CamillaDSP. With DSP on you hear changes as you make them; save to keep them.",
   "back": "Back to client",
   "loadFailed": "Couldn't load DSP settings: ",
   "notInstalledTitle": "CamillaDSP is not installed",
@@ -30,6 +30,9 @@
   "saved": "DSP settings saved",
   "saveFailed": "Couldn't save: ",
   "unsavedChanges": "Unsaved changes",
+  "liveUnsaved": "You're hearing these changes. Save to keep them.",
+  "waitsForSave": "Sample rate, buffer and latency offset apply when you save.",
+  "liveFailed": "Couldn't play the changes live: {error}",
 
   "statusSection": "Status",
   "enable": "Use DSP on this output",
