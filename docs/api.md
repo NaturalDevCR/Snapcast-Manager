@@ -1298,12 +1298,22 @@ Body `{ "enabled": boolean, "settings": DspSettings }`. Validates the
 generated config with `camilladsp --check`, writes it, then: turning on
 assigns a loopback substream, writes and starts the DSP unit and moves
 snapclient onto the loopback; turning off stops and removes the unit and
-moves snapclient back to the card. A change while on is applied with a
-WebSocket `Reload` (falling back to a unit restart; a new sample rate or
-chunk size always restarts the unit), and snapclient is restarted only when
+moves snapclient back to the card. A change while on is applied over the
+WebSocket: `Reload`, or `SetConfigJson` on a physical-port instance (falling
+back to a unit restart; a new sample rate or chunk size always restarts the
+unit), and snapclient is restarted only when
 its latency or sample rate changes. If the DSP unit fails to start when
 turning on, DSP is left off and the error is returned. Returns the updated
 instance view.
+
+### `POST /api/dsp/instances/:id/preview` — AUTH — **Zod** (`responseBodySchema`)
+
+Body `{ "settings": DspSettings }`. Plays a draft at once on the running DSP
+without saving it: nothing is written to the database or to disk, and a unit
+restart brings the saved sound back. To undo a preview, send the saved
+settings. `samplerate`, `chunksize` and `latencyOffsetMs` are ignored: they
+only change with `PUT`. `409` when DSP is off or not running, `400` with
+`code: "CONFIG_REJECTED"` when CamillaDSP rejects the draft.
 
 ### `GET /api/dsp/instances/:id/live` — AUTH
 

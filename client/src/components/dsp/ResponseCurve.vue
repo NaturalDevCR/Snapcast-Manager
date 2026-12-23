@@ -156,7 +156,7 @@ function handleLabel(h: { band: EqBand; n: number }): string {
   >
     <!-- grid -->
     <g class="text-line" stroke="currentColor" stroke-width="1">
-      <line v-for="g in FREQ_GRID" :key="`f${g.f}`" :x1="x(g.f)" :x2="x(g.f)" y1="PAD_T" :y2="PAD_T + PH" :stroke-opacity="g.label ? 0.9 : 0.4" />
+      <line v-for="g in FREQ_GRID" :key="`f${g.f}`" :x1="x(g.f)" :x2="x(g.f)" :y1="PAD_T" :y2="PAD_T + PH" :stroke-opacity="g.label ? 0.9 : 0.4" />
       <line v-for="d in dbGrid" :key="`d${d}`" :x1="PAD_L" :x2="PAD_L + PW" :y1="y(d)" :y2="y(d)" :stroke-opacity="d === 0 ? 1 : 0.5" />
     </g>
     <g class="fill-text-muted" font-size="10">

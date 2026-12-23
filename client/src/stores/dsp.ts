@@ -126,6 +126,15 @@ export const useDspStore = defineStore('dsp', () => {
     });
   }
 
+  /** Plays a draft on the running DSP without saving it. */
+  async function previewInstance(id: string, settings: DspSettings, opts: { keepalive?: boolean } = {}): Promise<void> {
+    await fetchApi(`/dsp/instances/${encodeURIComponent(id)}/preview`, {
+      method: 'POST',
+      body: JSON.stringify({ settings }),
+      ...opts,
+    });
+  }
+
   function fetchLive(id: string): Promise<DspLiveState> {
     return fetchApi<DspLiveState>(`/dsp/instances/${encodeURIComponent(id)}/live`);
   }
@@ -190,6 +199,7 @@ export const useDspStore = defineStore('dsp', () => {
     uninstall,
     fetchInstance,
     saveInstance,
+    previewInstance,
     fetchLive,
     setVolume,
     setMute,

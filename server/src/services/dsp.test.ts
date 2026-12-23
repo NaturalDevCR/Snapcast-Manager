@@ -414,12 +414,13 @@ test('physical port: the DSP unit resolves the port through the launcher on ever
   assert.match(files[`/etc/systemd/system/snapclient-manager-${inst.id}.service`], /^ExecStart=\/usr\/bin\/snapclient \$SNAPCLIENT_OPTS$/m);
 });
 
-test('physical port: a sound change restarts the DSP instead of reloading its stale copy', async () => {
+test('physical port: when the DSP cannot take a sound change live it is restarted, never told to reload its stale copy', async () => {
   const inst = await newPhysicalInstance();
   await dspService.update(inst.id, { enabled: true, settings: settings() });
   calls.length = 0;
+  wsFails = true;
   await dspService.update(inst.id, { enabled: true, settings: settings({ channelMode: 'swap' }) });
-  assert.deepEqual(wsCommands, []);
+  assert.deepEqual(wsCommands, [{ port: 18740, command: 'GetConfigJson' }]);
   assert.deepEqual(controls(), [`${dspUnitName(inst.id)} restart`]);
 });
 
@@ -447,4 +448,91 @@ test('output mode on a physical port reaches the DSP unit', async () => {
   db.prepare("UPDATE snapclient_instances SET output_mode = 'balanced' WHERE id = ?").run(inst.id);
   await dspService.update(inst.id, { enabled: true, settings: settings() });
   assert.match(files[`/etc/systemd/system/${dspUnitName(inst.id)}`], /^Environment="SNAPCLIENT_OUTPUT_MODE=balanced"$/m);
+});
+
+/** A running DSP: answers GetConfigJson with `config` and records SetConfigJson. */
+function fakeRunning(config: any) {
+  const sent: any[] = [];
+  restores.push(
+    stub(wsModule, 'sendCommand', async (port: number, command: any) => {
+      if (command === 'GetConfigJson') return JSON.stringify(config);
+      sent.push({ port, config: JSON.parse(command.SetConfigJson) });
+      return undefined;
+    }),
+  );
+  return sent;
+}
+
+const eqBand = (gain: number, id = 'a') => ({ id, enabled: true, type: 'peaking', freq: 100, gain, q: 1 });
+
+test('preview plays a draft on the running devices, and stores nothing', async () => {
+  const inst = await newPhysicalInstance();
+  await dspService.update(inst.id, { enabled: true, settings: settings() });
+  const before = { ...files };
+  calls.length = 0;
+  const devices = { samplerate: 48000, playback: { type: 'Alsa', device: 'hw:7,0' } };
+  const sent = fakeRunning({ devices, pipeline: [] });
+
+  assert.equal(await dspService.preview(inst.id, settings({ eq: [eqBand(-3)], samplerate: 96000 })), true);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].port, 18740);
+  assert.deepEqual(sent[0].config.devices, devices);
+  assert.equal(sent[0].config.filters.eq_1.parameters.gain, -3);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(files, before);
+  assert.deepEqual((await dspService.get(inst.id)).settings, defaultDspSettings());
+});
+
+test('previews of one zone reach CamillaDSP in the order they were asked for', async () => {
+  const inst = await newInstance();
+  await dspService.update(inst.id, { enabled: true, settings: settings() });
+  const gains: number[] = [];
+  let reads = 0;
+  restores.push(
+    stub(wsModule, 'sendCommand', async (_port: number, command: any) => {
+      if (command === 'GetConfigJson') {
+        // The first read is the slowest: unqueued, its draft would land last.
+        await new Promise(r => setTimeout(r, reads++ === 0 ? 30 : 0));
+        return '{"devices":{}}';
+      }
+      gains.push(JSON.parse(command.SetConfigJson).filters.eq_1.parameters.gain);
+    }),
+  );
+  await Promise.all([-1, -2, -3].map(g => dspService.preview(inst.id, settings({ eq: [eqBand(g)] }))));
+  assert.deepEqual(gains, [-1, -2, -3]);
+});
+
+test('preview: unknown zone, DSP off, not running, idle, and rejected drafts', async () => {
+  assert.equal(await dspService.preview('nope', settings()), false);
+  const inst = await newInstance();
+  await assert.rejects(dspService.preview(inst.id, settings()), /DSP is off/);
+  await dspService.update(inst.id, { enabled: true, settings: settings() });
+  wsFails = true;
+  await assert.rejects(dspService.preview(inst.id, settings()), { name: 'DspConflictError', message: 'DSP is not running' });
+  // An active config of `null`: CamillaDSP is up, but not processing.
+  fakeRunning(null);
+  await assert.rejects(dspService.preview(inst.id, settings()), { name: 'DspConflictError' });
+  restores.push(
+    stub(wsModule, 'sendCommand', async (_port: number, command: any) => {
+      if (command === 'GetConfigJson') return '{"devices":{}}';
+      throw new wsModule.CamillaError('SetConfigJson', { ConfigValidationError: 'bad freq' });
+    }),
+  );
+  await assert.rejects(dspService.preview(inst.id, settings()), err => {
+    assert.equal(err.name, 'DspConfigRejectedError');
+    assert.match(err.message, /bad freq/);
+    return true;
+  });
+});
+
+test('physical port: saving a sound change on a running DSP does not restart it', async () => {
+  const inst = await newPhysicalInstance();
+  await dspService.update(inst.id, { enabled: true, settings: settings() });
+  calls.length = 0;
+  const sent = fakeRunning({ devices: { playback: { device: 'hw:7,0' } } });
+  await dspService.update(inst.id, { enabled: true, settings: settings({ channelMode: 'swap' }) });
+  assert.equal(sent.length, 1);
+  assert.ok(sent[0].config.mixers.channel_mode);
+  assert.deepEqual(controls(), []);
+  assert.match(files[`/etc/snapclient-manager/dsp/${inst.id}.yml`], /channel_mode/);
 });

@@ -19,7 +19,7 @@
   "openEditorHint": "Instala CamillaDSP para usar DSP",
 
   "title": "DSP · {name}",
-  "subtitle": "Procesamiento de sonido para esta salida, con CamillaDSP. Los cambios se aplican al guardar.",
+  "subtitle": "Procesamiento de sonido para esta salida, con CamillaDSP. Con el DSP activo oyes los cambios al hacerlos; guarda para conservarlos.",
   "back": "Volver al cliente",
   "loadFailed": "No se pudo cargar el DSP: ",
   "notInstalledTitle": "CamillaDSP no está instalado",
@@ -30,6 +30,9 @@
   "saved": "Ajustes de DSP guardados",
   "saveFailed": "No se pudo guardar: ",
   "unsavedChanges": "Cambios sin guardar",
+  "liveUnsaved": "Ya estás oyendo estos cambios. Guarda para conservarlos.",
+  "waitsForSave": "La frecuencia de muestreo, el búfer y el ajuste de latencia se aplican al guardar.",
+  "liveFailed": "No se pudieron oír los cambios en vivo: {error}",
 
   "statusSection": "Estado",
   "enable": "Usar DSP en esta salida",

@@ -233,3 +233,18 @@ test('levels SSE answers 409 when DSP is off', async () => {
     restore();
   }
 });
+
+test('POST /instances/:id/preview validates the draft and passes it on; it is not read as an action', async () => {
+  const seen: any[] = [];
+  const restore = stub(dspService, 'preview', async (id: string, settings: any) => (seen.push([id, settings]), id === 'x'));
+  try {
+    const settings = defaultDspSettings();
+    assert.equal((await call('POST', '/api/dsp/instances/x/preview', { settings })).status, 200);
+    assert.deepEqual(seen, [['x', settings]]);
+    assert.equal((await call('POST', '/api/dsp/instances/nope/preview', { settings })).status, 404);
+    assert.equal((await call('POST', '/api/dsp/instances/x/preview', { settings: { eq: [] } })).status, 400);
+    assert.equal(seen.length, 2);
+  } finally {
+    restore();
+  }
+});
