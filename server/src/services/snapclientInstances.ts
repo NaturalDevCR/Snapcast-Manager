@@ -174,6 +174,29 @@ function chooseExtras(
   return { notes, outputMode };
 }
 
+/**
+ * `host` and `hostId` are written into SNAPCLIENT_OPTS, which systemd and
+ * snapclient-launch.sh split on spaces: "Pool -> General" would reach
+ * snapclient as three arguments and it exits with "Unknown command line
+ * argument: '->'". Quotes, `$`, backslashes and control characters would
+ * break the env file itself. Validated here because PUT /:id has no schema.
+ */
+function singleArgument(value: unknown, label: string): string {
+  const text = typeof value === 'string' ? value.trim() : null;
+  if (text === null || (text !== '' && !/^(?!-)[^\s\p{C}"'\\$`]+$/u.test(text))) {
+    throw new OutputSelectionError(`${label} cannot contain spaces, quotes, $ or backslashes, or start with "-". Use something like living-room.`);
+  }
+  return text;
+}
+
+/** The host and hostId sent by the client, checked; fields not sent stay out. */
+function checkedArguments(data: Partial<InstanceInput>): { host?: string; hostId?: string | null } {
+  return {
+    ...(data.host != null && { host: singleArgument(data.host, 'Snapserver host') }),
+    ...(data.hostId !== undefined && { hostId: singleArgument(data.hostId ?? '', 'Host ID') || null }),
+  };
+}
+
 export function isPhysical(instance: StoredInstance): instance is StoredInstance & { outputPath: string; outputDev: number } {
   return instance.outputPath != null && instance.outputDev != null;
 }
@@ -585,6 +608,9 @@ export class SnapclientInstanceService {
   }
 
   async createInstance(data: InstanceInput): Promise<SnapclientInstanceView> {
+    const args = checkedArguments(data);
+    const host = args.host || '127.0.0.1';
+    const hostId = args.hostId ?? null;
     const output = await this.chooseOutput(data, null);
     const extras = chooseExtras(data, null, output.soundcard, output.outputPath !== null);
     // randomUUID() (Task 8): the previous `inst-${Date.now()}` scheme could
@@ -597,7 +623,7 @@ export class SnapclientInstanceService {
     try {
       db.prepare(
         'INSERT INTO snapclient_instances (id, name, host, port, soundcard, host_id, instance_num, output_path, output_dev, notes, output_mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-      ).run(id, data.name, data.host, data.port, output.soundcard, data.hostId || null, instanceNum, output.outputPath, output.outputDev, extras.notes, extras.outputMode);
+      ).run(id, data.name, host, data.port, output.soundcard, hostId, instanceNum, output.outputPath, output.outputDev, extras.notes, extras.outputMode);
     } catch (err) {
       throw mapOutputConflict(err);
     }
@@ -605,10 +631,10 @@ export class SnapclientInstanceService {
     const instance: StoredInstance = {
       id,
       name: data.name,
-      host: data.host || '127.0.0.1',
+      host,
       port: data.port || 1704,
       soundcard: output.soundcard,
-      hostId: data.hostId || null,
+      hostId,
       instanceNum,
       enabled: true,
       outputPath: output.outputPath,
@@ -631,6 +657,7 @@ export class SnapclientInstanceService {
     const row = this.getRow(id);
     if (!row) return null;
     const current = rowToInstance(row);
+    const args = checkedArguments(data);
     const output = await this.chooseOutput(data, current);
     const extras = chooseExtras(data, current, output.soundcard, output.outputPath !== null);
 
@@ -639,9 +666,9 @@ export class SnapclientInstanceService {
     const updated: StoredInstance = {
       ...current,
       name: data.name ?? current.name,
-      host: data.host ?? current.host,
+      host: args.host ?? current.host,
       port: data.port ?? current.port,
-      hostId: data.hostId !== undefined ? data.hostId : current.hostId,
+      hostId: args.hostId !== undefined ? args.hostId : current.hostId,
       soundcard: output.soundcard,
       outputPath: output.outputPath,
       outputDev: output.outputDev,

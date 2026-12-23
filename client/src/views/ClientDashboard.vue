@@ -98,7 +98,8 @@ async function submitForm() {
     name: form.value.name,
     host: form.value.host,
     port: form.value.port,
-    hostId: form.value.hostId || undefined,
+    // Sent even when empty, so clearing the field clears the saved ID.
+    hostId: form.value.hostId.trim(),
     notes: form.value.notes,
     outputMode: form.value.outputMode,
   };
