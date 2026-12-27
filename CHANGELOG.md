@@ -8,6 +8,11 @@ each `release.yml` run (see .github/workflows/release.yml) -- do not hand
 edit entries below; amend the source commit message instead and
 regenerate.
 
+## [0.11.2] - 2026-12-27
+
+### 🐛 Bug Fixes
+
+- *(calibration)* Play sweeps via the Snapserver Manager from client-only hosts
 ## [0.11.1] - 2026-12-27
 
 ### 🚀 Features
