@@ -7,7 +7,7 @@ import clientSource from '../responseMath.ts?raw';
 // server/src/dsp/response.ts is the source of truth; this copy must be
 // the same code after its header comment.
 
-const TYPES: EqBandType[] = ['peaking', 'lowshelf', 'highshelf', 'lowpass', 'highpass', 'notch'];
+const TYPES: EqBandType[] = ['peaking', 'lowshelf', 'highshelf', 'lowpass', 'highpass', 'notch', 'allpass'];
 
 function base(): DspSettings {
   return {

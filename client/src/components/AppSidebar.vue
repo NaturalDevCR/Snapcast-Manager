@@ -55,6 +55,13 @@ const primaryLinks = computed<NavLink[]>(() =>
           active: route.path === '/client/mixer',
         },
         {
+          key: 'calibration',
+          label: t('clientDashboard.calibration'),
+          icon: 'graphic_eq',
+          to: '/client/calibration',
+          active: route.path === '/client/calibration',
+        },
+        {
           key: 'client-logs',
           label: t('layout.logs'),
           icon: 'terminal',
@@ -177,10 +184,11 @@ const linkClass = (active: boolean) => [
     <!-- Links -->
     <nav class="flex-1 overflow-y-auto px-3 pb-4 space-y-5" :aria-label="t('layout.primaryNav')">
       <div class="space-y-0.5">
-        <router-link
+        <component
           v-for="link in primaryLinks"
           :key="link.key"
-          :to="link.to"
+          :is="link.key === 'calibration' ? 'a' : 'router-link'"
+          v-bind="link.key === 'calibration' ? { href: link.to } : { to: link.to }"
           :class="linkClass(link.active)"
           :aria-current="link.active ? 'page' : undefined"
           @click="emit('navigate')"
@@ -192,7 +200,7 @@ const linkClass = (active: boolean) => [
             >{{ link.icon }}</span
           >
           {{ link.label }}
-        </router-link>
+        </component>
       </div>
 
       <div v-for="group in groups" :key="group.key" class="space-y-0.5">

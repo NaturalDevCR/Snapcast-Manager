@@ -89,6 +89,7 @@
   "typeLowpass": "Pasa bajos",
   "typeHighpass": "Pasa altos",
   "typeNotch": "Notch",
+  "typeAllpass": "Pasa todo",
 
   "importTitle": "Importar filtros",
   "importDescription": "Pega una exportación \"Filter Settings\" de REW o una configuración de Equalizer APO, o elige el archivo .txt. Reemplaza las bandas actuales.",

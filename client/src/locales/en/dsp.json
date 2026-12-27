@@ -89,6 +89,7 @@
   "typeLowpass": "Low-pass",
   "typeHighpass": "High-pass",
   "typeNotch": "Notch",
+  "typeAllpass": "All-pass",
 
   "importTitle": "Import filters",
   "importDescription": "Paste a REW \"Filter Settings\" export or an Equalizer APO config, or pick the .txt file. It replaces the current bands.",

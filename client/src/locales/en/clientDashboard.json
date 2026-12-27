@@ -1,4 +1,5 @@
 {
+  "calibration": "Room calibration",
   "title": "Client Dashboard",
   "subtitle": "Manage Snapclient audio receiver instances.",
   "syncAll": "Refresh",

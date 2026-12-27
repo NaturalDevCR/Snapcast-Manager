@@ -42,6 +42,11 @@ test('devices capture from the loopback substream and play to the card', () => {
   });
 });
 
+test('an all-pass uses a phase-only biquad without a gain parameter', () => {
+  const cfg = buildCamillaConfig(settings({ eq: [band({ type: 'allpass', freq: 80, q: 1.4 })] }), ctx);
+  assert.deepEqual(cfg.filters!.eq_1, { type: 'Biquad', parameters: { type: 'Allpass', freq: 80, q: 1.4 } });
+});
+
 test('stereo with defaults: no mixer, only the limiter', () => {
   const cfg = buildCamillaConfig(settings(), ctx);
   assert.equal(cfg.mixers, undefined);

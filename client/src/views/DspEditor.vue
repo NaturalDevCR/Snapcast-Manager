@@ -172,7 +172,7 @@ const autoPreamp = computed(() => response.value?.autoPreampDb ?? view.value?.au
 const selectedBand = ref<string | null>(null);
 
 const bandTypeOptions = computed(() =>
-  (['peaking', 'lowshelf', 'highshelf', 'lowpass', 'highpass', 'notch'] as EqBandType[]).map(v => ({
+  (['peaking', 'lowshelf', 'highshelf', 'lowpass', 'highpass', 'notch', 'allpass'] as EqBandType[]).map(v => ({
     value: v,
     label: t(`dsp.type${v.charAt(0).toUpperCase()}${v.slice(1)}`),
   })),

@@ -1,4 +1,5 @@
 {
+  "calibration": "Calibrar sala",
   "title": "Panel de Clientes",
   "subtitle": "Administra instancias de receptor de audio Snapclient.",
   "syncAll": "Actualizar",

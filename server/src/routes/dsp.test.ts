@@ -11,6 +11,12 @@ import * as os from 'os';
 process.env.DB_PATH = path.join(os.tmpdir(), `dsp-route-test-${process.pid}-${Date.now()}.db`);
 process.env.JWT_SECRET = 'test-only-fixed-secret-for-dsp-route-test-ts';
 
+import { selectGroups, restoreCalibrationPlayback } from '../calibration/playback';
+import * as snapcastRpc from '../utils/snapcastRpc';
+
+import { createConnection } from 'node:net';
+import { snapclientInstanceService } from '../services/snapclientInstances';
+import { playCalibrationSweep } from '../calibration/playback';
 import { createDspRouter } from './dsp';
 import { dspService } from '../services/dsp';
 import { camillaDspService } from '../services/camilladsp';
@@ -246,5 +252,133 @@ test('POST /instances/:id/preview validates the draft and passes it on; it is no
     assert.equal(seen.length, 2);
   } finally {
     restore();
+  }
+});
+
+test('sweep requires authentication and a distinct list of existing zones', async () => {
+  const path = '/api/dsp/calibration/sweep';
+  assert.equal((await call('POST', path, {}, false)).status, 401);
+  for (const zones of [[], ['a', 'a'], [null]]) {
+    assert.equal((await call('POST', path, { zones })).status, 400);
+  }
+  for (const request of [
+    { zones: ['a'], remote: ['sub', 'sub'] },
+    { zones: ['a'], remoteSolo: 'sub' },
+    { zones: ['a'], remote: ['sub'], remoteSolo: 'sub', solo: 'a' },
+  ]) assert.equal((await call('POST', path, request)).status, 400);
+  assert.equal((await call('POST', path, { zones: ['absent'] })).status, 409);
+});
+
+test('sweep includes each selected group once and rejects unrelated audible clients', () => {
+  const client = id => ({ id, connected: true, config: { volume: { muted: false, percent: 20 } } });
+  const state = { groups: [
+    { id: 'ab', stream_id: 'one', clients: [client('a'), client('b')] },
+    { id: 'c', stream_id: 'two', clients: [client('c')] },
+  ] };
+  assert.throws(() => selectGroups(state, ['a']), /other audible/);
+  assert.deepEqual(selectGroups(state, ['a', 'b', 'c']), [
+    { id: 'ab', originalStream: 'one' }, { id: 'c', originalStream: 'two' },
+  ]);
+  state.groups[0].clients[1].config.volume.muted = true;
+  assert.throws(() => selectGroups(state, ['a', 'b']), /unmuted/);
+  assert.equal(selectGroups(state, ['a']).length, 1);
+});
+
+test('recovery restores only groups still using our sweep, then clears the journal', async () => {
+  const calls = [];
+  const restore = stub(snapcastRpc, 'executeSnapcastRpc', async (method, params) => {
+    calls.push([method, params]);
+    return { server: {
+      groups: [{ id: 'a', stream_id: 'test' }, { id: 'b', stream_id: 'manual' }],
+      streams: [{ id: 'test' }, { id: 'music' }],
+    } };
+  });
+  db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run('calibration_playback', JSON.stringify({
+    streamId: 'test', groups: ['a', 'b'].map(id => ({ id, originalStream: 'music' })),
+  }));
+  try {
+    await restoreCalibrationPlayback();
+    await restoreCalibrationPlayback();
+    assert.deepEqual(calls, [
+      ['Server.GetStatus', undefined],
+      ['Group.SetStream', { id: 'a', stream_id: 'music' }],
+      ['Stream.RemoveStream', { id: 'test' }],
+    ]);
+  } finally {
+    restore();
+  }
+});
+
+test('solo sweeps must be part of the room and applying proposals requires valid cuts and authentication', async () => {
+  assert.equal((await call('POST', '/api/dsp/calibration/sweep', { zones: ['a'], solo: 'b' })).status, 400);
+  const url = '/api/dsp/calibration/apply';
+  const band = { id: 'cut', enabled: true, type: 'peaking', freq: 88, gain: -2, q: 4 };
+  const zone = { id: 'a', before: defaultDspSettings(), bands: [band] };
+  assert.equal((await call('POST', url, { zones: [zone] }, false)).status, 401);
+  assert.equal((await call('POST', url, { zones: [zone, zone] })).status, 400);
+  for (const alignment of [
+    {delayMs:-1,flip:false}, {delayMs:41,flip:false}, {delayMs:1,flip:'yes'},
+    {delayMs:1,flip:true,allpass:{id:'ap',freq:100,q:9}},
+  ]) assert.equal((await call('POST',url,{zones:[{...zone,alignment}]})).status,400);
+  assert.equal((await call('POST', url, { zones: [{ ...zone, bands: [{ ...band, gain: 4 }] }] })).status, 400);
+  const restore = stub(dspService, 'saveCalibration', async changes => assert.deepEqual(changes, [zone]));
+  try {
+    assert.equal((await call('POST', url, { zones: [zone] })).status, 200);
+  } finally {
+    restore();
+  }
+});
+
+for (const mode of ['local', 'remote', 'sub-only']) test('aborted solo sweep restores routing and mutes ' + mode, async () => {
+  const controller = new AbortController();
+  const clients = ['north', 'south'].map(id => ({ id, connected: true, config: { volume: { muted: false, percent: 50 } } }));
+  const group = { id: 'room', stream_id: 'music', clients };
+  const streams = [{ id: 'music' }];
+  const muted = new Set<string>();
+  const actions: string[] = [];
+  let socket;
+  const restore = [
+    stub(snapclientInstanceService, 'getInstance', id => ({ id, instanceNum: 1 })),
+    stub(dspService, 'getLive', async id => ({ running: true, mute: muted.has(id) })),
+    stub(dspService, 'setMute', async (id, mute) => {
+      actions.push(id + (mute ? ' muted' : ' restored'));
+      if (mute) muted.add(id);
+      else muted.delete(id);
+      return true;
+    }),
+    stub(snapcastRpc, 'executeSnapcastRpc', async (method, params) => {
+      if (method === 'Server.GetStatus') return { server: { groups: [group], streams } };
+      if (method === 'Stream.AddStream') {
+        const url = new URL(params.streamUri);
+        streams.push({ id: url.searchParams.get('name') });
+        socket = createConnection(Number(url.port), url.hostname);
+        socket.once('data', () => controller.abort());
+      } else if (method === 'Client.SetVolume') {
+        const client = clients.find(c => c.id === params.id)!;
+        actions.push(params.id + (params.volume.muted ? ' remote mute' : ' remote restored'));
+        client.config.volume = params.volume;
+        if (params.volume.muted) client.config.volume.percent = 31;
+      } else if (method === 'Group.SetStream') group.stream_id = params.stream_id;
+      else if (method === 'Stream.RemoveStream') streams.splice(1);
+    }),
+  ];
+  try {
+    if (mode === 'local') {
+      await assert.rejects(playCalibrationSweep(['north', 'south'], controller.signal, 'north'), { name: 'AbortError' });
+      assert.deepEqual(actions, ['south muted', 'south restored']);
+    } else if (mode === 'remote') {
+      await assert.rejects(playCalibrationSweep(['north'], controller.signal, 'north', ['south']), { name: 'AbortError' });
+      assert.deepEqual(actions, ['south remote mute', 'south remote restored']);
+      assert.deepEqual(clients[1]!.config.volume, { percent: 31, muted: false });
+    } else {
+      await assert.rejects(playCalibrationSweep(['north'], controller.signal, undefined, ['south'], 'south'), { name: 'AbortError' });
+      assert.deepEqual(actions, ['north muted', 'north restored']);
+    }
+    assert.equal(group.stream_id, 'music');
+    assert.deepEqual(streams, [{ id: 'music' }]);
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key = 'calibration_playback'").get(), undefined);
+  } finally {
+    socket?.destroy();
+    restore.forEach(fn => fn());
   }
 });
