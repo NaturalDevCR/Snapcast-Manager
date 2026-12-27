@@ -1,5 +1,6 @@
 import { fetchApi } from '../utils/api';
 import type { CalibrationSweep } from '@shared/roomCalibration';
+import type { Play } from './playback';
 import { analyze } from './response';
 import { timedSpectrum, type TimedTake } from './timing';
 
@@ -30,10 +31,73 @@ export async function measure(
   onPeak: (value: number) => void,
   peers = new Map<string, string>(),
   timed = false,
+  play?: Play,
 ): Promise<Take> {
+  return withMicrophone(deviceId, signal, onPeak, async (record) => {
+    // Reuse the same input and capture gain for every pass at this position.
+    const timing: TimedTake = { combined: [], individual: {} };
+    async function capture(solo?: string) {
+      signal.throwIfAborted();
+      onPhase(solo);
+      const read = await record();
+      const request = sweepRequest(zones, peers, solo);
+      if (play && (request.zones.length || request.solo)) throw Error('unauthorizedZone');
+      const sweep = play
+        ? await play(
+            { action: 'sweep', clients: request.remote ?? [], solo: request.remoteSolo, timed },
+            signal,
+          )
+        : await fetchApi<CalibrationSweep>('/dsp/calibration/sweep', {
+            method: 'POST',
+            body: JSON.stringify({ ...request, timed: timed || undefined }),
+            signal,
+          });
+      signal.throwIfAborted();
+      if (sweep.sampleRate !== 48000) throw Error('wrongRate');
+      const audio = read();
+      if (!audio.some((s) => Math.abs(s) > 1e-5)) throw Error('inputSilent');
+      const decode = (pcm: string) =>
+        Float32Array.from(
+          new Int16Array(Uint8Array.from(atob(pcm), (c) => c.charCodeAt(0)).buffer),
+          (v) => v / 32768,
+        );
+      const reference = decode(sweep.reference);
+      if (timed) {
+        if (!sweep.timing) throw Error('badTiming');
+        const { marker, sweepOffset, markerSpacing } = sweep.timing;
+        const spectrum = timedSpectrum(
+          audio,
+          reference,
+          decode(marker),
+          sweepOffset,
+          markerSpacing,
+        );
+        if (solo) timing.individual[solo] = spectrum;
+        else timing.combined = spectrum;
+        return spectrum.map(({ re, im }) => 10 * Math.log10(Math.max(1e-12, re * re + im * im)));
+      }
+      return analyze(audio, reference);
+    }
+
+    const combined = await capture();
+    const individual: Record<string, number[]> = {};
+    if (separate && zones.length > 1) {
+      for (const id of zones) individual[id] = await capture(id);
+    }
+    return { combined, individual, timing: timed ? timing : undefined };
+  });
+}
+
+async function withMicrophone<T>(
+  deviceId: string,
+  signal: AbortSignal,
+  onPeak: (value: number) => void,
+  use: (record: () => Promise<() => Float32Array>) => Promise<T>,
+): Promise<T> {
   const ctx = new AudioContext({ sampleRate: 48000 });
   let mic: MediaStream | undefined;
   try {
+    if (ctx.sampleRate !== 48000) throw Error('wrongRate');
     await ctx.resume();
     mic = await navigator.mediaDevices.getUserMedia({
       audio: {
@@ -63,53 +127,48 @@ export async function measure(
     };
     ctx.createMediaStreamSource(mic).connect(node).connect(ctx.destination);
 
-    // Reuse the same input and capture gain for every pass at this position.
-    const timing: TimedTake = { combined: [], individual: {} };
-    async function capture(solo?: string) {
-      signal.throwIfAborted();
-      onPhase(solo);
+    async function record() {
       peak = 0;
       offset = 0;
-      await new Promise((resolve) => setTimeout(resolve, 400));
-      signal.throwIfAborted();
-      if (!offset || track.muted || track.readyState === 'ended') throw Error('silent');
-      const sweep = await fetchApi<CalibrationSweep>('/dsp/calibration/sweep', {
-        method: 'POST',
-        body: JSON.stringify({ ...sweepRequest(zones, peers, solo), timed: timed || undefined }),
-        signal,
-      });
-      if (sweep.sampleRate !== ctx.sampleRate || track.readyState !== 'live') throw Error('silent');
-      const decode = (pcm: string) =>
-        Float32Array.from(
-          new Int16Array(Uint8Array.from(atob(pcm), (c) => c.charCodeAt(0)).buffer),
-          (v) => v / 32768,
-        );
-      const reference = decode(sweep.reference);
-      if (timed) {
-        if (!sweep.timing) throw Error('badTiming');
-        const { marker, sweepOffset, markerSpacing } = sweep.timing;
-        const spectrum = timedSpectrum(
-          samples.subarray(0, offset),
-          reference,
-          decode(marker),
-          sweepOffset,
-          markerSpacing,
-        );
-        if (solo) timing.individual[solo] = spectrum;
-        else timing.combined = spectrum;
-        return spectrum.map(({ re, im }) => 10 * Math.log10(Math.max(1e-12, re * re + im * im)));
+      onPeak(0);
+      // Continuity and wireless devices can take several seconds to deliver
+      // frames. Do not start playback until the selected input is actually live.
+      const deadline = performance.now() + 5000;
+      while (offset < 19200 || track.muted) {
+        signal.throwIfAborted();
+        if (track.readyState === 'ended' || performance.now() >= deadline)
+          throw Error('inputUnavailable');
+        await new Promise((resolve) => setTimeout(resolve, 50));
       }
-      return analyze(samples.subarray(0, offset), reference);
+      signal.throwIfAborted();
+      return () => {
+        if (track.readyState !== 'live' || track.muted) throw Error('inputLost');
+        onPeak(peak);
+        return samples.subarray(0, offset);
+      };
     }
-
-    const combined = await capture();
-    const individual: Record<string, number[]> = {};
-    if (separate && zones.length > 1) {
-      for (const id of zones) individual[id] = await capture(id);
-    }
-    return { combined, individual, timing: timed ? timing : undefined };
+    return await use(record);
   } finally {
     mic?.getTracks().forEach((track) => track.stop());
     await ctx.close();
   }
+}
+
+export async function testMicrophone(
+  deviceId: string,
+  signal: AbortSignal,
+  onPeak: (value: number) => void,
+) {
+  return withMicrophone(deviceId, signal, onPeak, async (record) => {
+    const read = await record();
+    for (let i = 0; i < 30; i++) {
+      signal.throwIfAborted();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    signal.throwIfAborted();
+    const samples = read();
+    if (samples.length < 48000) throw Error('inputLost');
+    if (samples.some((s) => Math.abs(s) >= 0.99)) throw Error('clipped');
+    if (!samples.some((s) => Math.abs(s) > 1e-5)) throw Error('inputSilent');
+  });
 }

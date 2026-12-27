@@ -1,7 +1,7 @@
 # Room calibration
 
-Open **Client → Room calibration** on the Manager hosting the shared
-Snapserver. Connect a USB measurement microphone to the computer running
+Open **Client → Room calibration** on the Manager that owns the speakers
+or use the Manager on the shared Snapserver. Connect a USB measurement microphone to the computer running
 the browser. Use HTTPS or localhost and a browser with AudioWorklet.
 CamillaDSP must be enabled and running on each selected output.
 
@@ -10,12 +10,38 @@ in **Security** on each Manager. Verify both certificates and sign in on
 both HTTPS origins before linking. Set up the room plan on the HTTPS origin
 you will use for measurement.
 
-## Link a second Manager
+## Start from a Snapclient-only Manager
+
+The browser captures the microphone and calculates proposals. CamillaDSP on
+the Snapclient processes the sound and stores the correction. Snapserver
+temporarily delivers the same test signal to the chosen outputs on their
+normal synchronized playback path. It does not store EQ filters.
+
+1. Update both Managers to v0.11.2 or later. Sign in to the Manager on
+   the Snapserver host from the same browser before connecting.
+2. Under **Sweep playback**, check **Snapserver runs on another Manager**
+   (selected automatically in client-only mode). Use the HTTPS address of
+   that **Manager**, such as `https://192.168.1.20:3443`. Select
+   **Connect Snapserver**. Allow popups.
+3. In the popup check the origin, select only the Snapclient IDs to
+   measure and select **Authorize sweeps**. Leave this window open.
+   Permission ends when you disconnect, close the window or reach 30 minutes.
+4. Return to the Snapclient Manager. Select the corresponding zones on the
+   plan. Use **Find microphones → Test microphone** and speak for three
+   seconds. This checks input only and plays nothing. A built-in mic can
+   help check connectivity. Use a measurement mic for actual corrections.
+5. Lower playback volume and select **Measure**. If you hear nothing,
+   check that Snapserver has the correct connected clients, that the
+   amplifier and CamillaDSP are unmuted and that audio reaches the speakers.
+   The Snapserver host needs its local HTTP JSON-RPC service on port 1780.
+   The browser communicates with the two Managers using separate sessions.
+
+## Link another Manager for additional speakers
 
 1. Sign in to both Managers in the same browser. Each needs its own origin.
    With NPMplus, use two HTTPS hostnames, each proxying the Manager at the
    root path including its own `/api`. Allow popups for the coordinator.
-2. Expand **Calibrate with a second Manager** on the Snapserver host. Enter
+2. Expand **Calibrate with a second Manager** or **Add outputs from another Manager** from the measuring window. Enter
    the other Manager's HTTPS address and select **Connect Manager**.
 3. In the popup, verify the requesting origin and share only the required
    outputs. Keep the window open. Each Manager uses its own signed-in
