@@ -3,6 +3,8 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useSnapclientInstancesStore } from '../stores/snapclientInstances';
 import { useDspStore } from '../stores/dsp';
+import type { SnapcastGetStatusResult } from '@shared/snapcast';
+import { playThroughServer, PLAYBACK_SESSION_MS } from '../calibration/playback';
 import { fetchApi } from '../utils/api';
 import { managerOrigin, snapId, type Change, type LinkRequest } from '../calibration/link';
 import Button from '../components/ui/Button.vue';
@@ -13,6 +15,36 @@ const label = (key: string) => t('calibration.' + key);
 const instances = useSnapclientInstancesStore();
 const dsp = useDspStore();
 const available = computed(() => instances.instances.filter((z) => z.dsp?.enabled));
+const playback = ref(false);
+const clients = ref<{ id: string; name: string }[]>([]);
+let abortSweep: (() => void) | undefined;
+let sessionTimer: number | undefined;
+async function listClients() {
+  try {
+    const result = await fetchApi<{ status: SnapcastGetStatusResult }>('/snapcast/status');
+    clients.value = result.status.server.groups.flatMap((g) =>
+      g.clients
+        .filter((c) => c.connected)
+        .map((c) => ({ id: c.id, name: (c.config.name || c.host.name) + ' · ' + c.id })),
+    );
+    if (!clients.value.length) status.value = label('noClients');
+  } catch {
+    status.value = label('snapserverUnavailable');
+  }
+}
+function grant() {
+  if (!channel || !selected.value.length || connected.value) return;
+  const shared = clients.value.filter((c) => selected.value.includes(c.id));
+  connected.value = true;
+  abortSweep = playThroughServer(
+    channel,
+    shared.map((c) => c.id),
+    (key) => (status.value = label(key)),
+    leave,
+  );
+  sessionTimer = window.setTimeout(leave, PLAYBACK_SESSION_MS);
+  channel.postMessage(shared.map((c) => ({ ...c, clientId: c.id })));
+}
 const selected = ref<string[]>([]);
 const origin = ref('');
 const connected = ref(false);
@@ -32,6 +64,8 @@ function finish(ok: boolean) {
   pending.value = [];
 }
 function leave() {
+  abortSweep?.();
+  clearTimeout(sessionTimer);
   finish(false);
   channel?.postMessage('disconnect');
   channel?.close();
@@ -134,12 +168,15 @@ function handshake(event: MessageEvent) {
     channel ||
     !window.opener ||
     event.source !== window.opener ||
-    event.data !== 'calibration-link' ||
+    !['calibration-link', 'calibration-playback'].includes(event.data) ||
     !event.ports[0]
   )
     return;
   try {
     origin.value = managerOrigin(event.origin);
+    playback.value = event.data === 'calibration-playback';
+    if (playback.value) void listClients();
+    else void instances.fetchInstances();
     channel = event.ports[0];
     channel.onmessage = ({ data }) => {
       if (data === 'disconnect') leave();
@@ -154,7 +191,6 @@ onMounted(() => {
   window.addEventListener('pagehide', leave);
   // A readiness signal only. All data goes through the approved private port.
   window.opener?.postMessage('calibration-ready', '*');
-  void instances.fetchInstances();
 });
 onBeforeUnmount(() => {
   window.removeEventListener('message', handshake);
@@ -165,17 +201,36 @@ onBeforeUnmount(() => {
 <template>
   <main class="theme-client min-h-screen bg-brand-bg px-6 py-10 text-sm text-text-main">
     <div class="mx-auto max-w-lg space-y-5 rounded-xl border border-line bg-brand-surface p-6">
-      <h1 class="text-xl font-semibold">{{ label('link') }}</h1>
+      <h1 class="text-xl font-semibold">{{ label(playback ? 'serverTitle' : 'link') }}</h1>
       <template v-if="origin">
         <strong class="block break-all text-brand-primary-text">{{ origin }}</strong>
-        <p>{{ label(connected ? 'linkedPeer' : 'shareHelp') }}</p>
-        <label v-for="item in available" :key="item.id" class="flex items-center gap-2">
+        <p>
+          {{
+            label(
+              playback
+                ? connected
+                  ? 'playGranted'
+                  : 'grantHelp'
+                : connected
+                  ? 'linkedPeer'
+                  : 'shareHelp',
+            )
+          }}
+        </p>
+        <label
+          v-for="item in playback ? clients : available"
+          :key="item.id"
+          class="flex items-center gap-2"
+        >
           <input v-model="selected" :disabled="connected" type="checkbox" :value="item.id" />
           {{ item.name }}
         </label>
-        <Button v-if="!connected" :disabled="!selected.length" @click="share">{{
-          label('share')
-        }}</Button>
+        <Button
+          v-if="!connected"
+          :disabled="!selected.length"
+          @click="playback ? grant() : share()"
+          >{{ label(playback ? 'grant' : 'share') }}</Button
+        >
         <template v-if="pending.length">
           <p>{{ label(aligning ? 'confirmAlignment' : 'confirm') }}</p>
           <div v-for="item in pending" :key="item.id">

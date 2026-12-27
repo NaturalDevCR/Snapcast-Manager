@@ -1,3 +1,5 @@
+import type { Play, PlayRequest } from './playback';
+import type { CalibrationSweep } from '@shared/roomCalibration';
 import { onBeforeUnmount, ref } from 'vue';
 import type { DspInstanceView, DspSettings, EqBand } from '@shared/dsp';
 import type { SnapclientInstance } from '@shared/snapclientInstances';
@@ -39,7 +41,7 @@ export function snapId(instance: SnapclientInstance) {
 
 // Each window calls only its own authenticated API. The channel is ephemeral,
 // and the peer chooses which outputs to share before answering any requests.
-export function useManagerLink() {
+export function useManagerLink(playback = false) {
   const origin = ref('');
   const outputs = ref<(SharedOutput & { key: string })[]>([]);
   const problem = ref('');
@@ -111,7 +113,9 @@ export function useManagerLink() {
         key: 'peer:' + origin.value + '/' + id,
       }));
     };
-    popup.postMessage('calibration-link', origin.value, [channel.port2]);
+    popup.postMessage(playback ? 'calibration-playback' : 'calibration-link', origin.value, [
+      channel.port2,
+    ]);
   }
   window.addEventListener('message', hello);
   window.addEventListener('pagehide', disconnect);
@@ -120,7 +124,7 @@ export function useManagerLink() {
     window.removeEventListener('pagehide', disconnect);
     disconnect();
   });
-  function request(body: LinkRequest, signal?: AbortSignal): Promise<MeasuredOutput[]> {
+  function exchange(body: LinkRequest | PlayRequest, signal?: AbortSignal): Promise<unknown> {
     return new Promise((resolve, reject) => {
       if (!port || cancel || signal?.aborted) return reject(Error('linkLost'));
       const { port1, port2 } = new MessageChannel();
@@ -131,20 +135,30 @@ export function useManagerLink() {
         port1.close();
       };
       const stop = () => {
+        if (body.action === 'sweep') port1.postMessage('cancel');
         cleanup();
         reject(Error('linkLost'));
       };
       cancel = stop;
-      const timer = setTimeout(stop, body.action === 'read' ? 15000 : 180000);
+      const timer = setTimeout(
+        stop,
+        body.action === 'read' ? 15000 : body.action === 'sweep' ? 50000 : 180000,
+      );
       signal?.addEventListener('abort', stop, { once: true });
       port1.onmessage = ({ data }) => {
         cleanup();
-        if (Array.isArray(data)) resolve(data);
+        if (body.action === 'sweep') {
+          if (data?.sampleRate === 48000 && typeof data.reference === 'string') resolve(data);
+          else reject(Error(typeof data?.error === 'string' ? data.error : 'playFailed'));
+        } else if (Array.isArray(data)) resolve(data);
         else reject(Error('peerFailed'));
       };
       if (body.action === 'apply') popup?.focus();
       port.postMessage(JSON.parse(JSON.stringify(body)), [port2]);
     });
   }
-  return { origin, outputs, problem, connect, disconnect, request };
+  const request = (body: LinkRequest, signal?: AbortSignal) =>
+    exchange(body, signal) as Promise<MeasuredOutput[]>;
+  const play: Play = (body, signal) => exchange(body, signal) as Promise<CalibrationSweep>;
+  return { origin, outputs, problem, connect, disconnect, request, play };
 }

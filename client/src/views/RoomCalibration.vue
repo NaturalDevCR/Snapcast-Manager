@@ -11,18 +11,36 @@ import AlignmentSummary from '../calibration/AlignmentSummary.vue';
 import Comparison from '../calibration/Comparison.vue';
 import type { Verification } from '../calibration/comparison';
 import { align } from '../calibration/alignment';
-import { measure, type Take } from '../calibration/measure';
+import { measure, testMicrophone, type Take } from '../calibration/measure';
 import { propose, relativeResponse, frequencies } from '../calibration/response';
 import { zoneEnergy, roomEstimate } from '../calibration/acoustics';
-import { useManagerLink, type Output, type MeasuredOutput, type Change } from '../calibration/link';
+import {
+  snapId,
+  useManagerLink,
+  type Output,
+  type MeasuredOutput,
+  type Change,
+} from '../calibration/link';
 import { inventory, newRoom, loadPlan, validPlan } from '../calibration/room';
 import { useSnapclientInstancesStore } from '../stores/snapclientInstances';
+import { useSystemStore } from '../stores/system';
 import { useDspStore } from '../stores/dsp';
 import { fetchApi } from '../utils/api';
 
 const { t, te } = useI18n({ useScope: 'global' });
 const label = (key: string) => t('calibration.' + key);
 const instances = useSnapclientInstancesStore();
+const system = useSystemStore();
+const useServer = ref(system.snapcastMode === 'client');
+const serverAddress = ref('');
+const {
+  origin: serverOrigin,
+  outputs: authorized,
+  problem: serverProblem,
+  connect: connectServer,
+  disconnect: disconnectServer,
+  play,
+} = useManagerLink(true);
 const address = ref('');
 const { origin, outputs, problem, connect: link, disconnect, request } = useManagerLink();
 const peerFor = (key: string) => outputs.value.find((item) => item.key === key);
@@ -51,8 +69,22 @@ const zones = computed(() => room.value.zones.filter((z) => z.selected));
 const linkedSelection = computed(() => zones.value.some((z) => peerFor(z.id)));
 const zoneName = (id: string) =>
   allOutputs.value.find((z) => z.id === id)?.name ?? label('missing');
+const playbackIds = computed(() => {
+  const ids = new Map(outputs.value.map((item) => [item.key, item.clientId]));
+  if (useServer.value)
+    for (const instance of instances.instances) ids.set(instance.id, snapId(instance));
+  return ids;
+});
+const missingApproval = computed(
+  () =>
+    useServer.value &&
+    zones.value.some(
+      (zone) => !authorized.value.some((c) => c.clientId === playbackIds.value.get(zone.id)),
+    ),
+);
 const ready = computed(
   () =>
+    !missingApproval.value &&
     validPlan(room.value) &&
     zones.value.length > 0 &&
     zones.value.every((z) =>
@@ -170,7 +202,14 @@ watch(
   },
   { deep: true },
 );
-watch([mic, individual, alignMode], reset);
+watch([mic, individual, alignMode, useServer], reset);
+watch(authorized, (current, previous) => {
+  if (previous.length && !current.length) {
+    controller?.abort();
+    reset();
+    error.value = label('linkLost');
+  }
+});
 watch(outputs, (current, previous) => {
   if (!current.length && previous.some((item) => zones.value.some((z) => z.id === item.key))) {
     controller?.abort();
@@ -209,6 +248,30 @@ async function connect() {
     busy.value = false;
   }
 }
+async function checkInput() {
+  if (busy.value || !mic.value) return;
+  controller = new AbortController();
+  const signal = controller.signal;
+  busy.value = true;
+  active.value = 'mic-test';
+  phase.value = label('speak');
+  peak.value = 0;
+  error.value = '';
+  message.value = '';
+  try {
+    await testMicrophone(mic.value, signal, (v) => (peak.value = v));
+    message.value = label('inputOk') + ' · ' + peakLabel.value;
+  } catch (e) {
+    if (!signal.aborted) error.value = explain(e);
+  } finally {
+    busy.value = false;
+    active.value = '';
+    controller = undefined;
+  }
+}
+const peakLabel = computed(
+  () => label('peak') + ' · ' + (20 * Math.log10(peak.value || 0.000001)).toFixed(1) + ' dBFS',
+);
 async function readZones(signal?: AbortSignal) {
   const remote = zones.value.filter((z) => peerFor(z.id)).map((z) => peerFor(z.id)!.id);
   const peers = remote.length ? await request({ action: 'read', ids: remote }, signal) : [];
@@ -217,6 +280,13 @@ async function readZones(signal?: AbortSignal) {
       const output = peerFor(z.id);
       if (!output) {
         if (z.id.startsWith('peer:')) throw Error('linkLost');
+        if (useServer.value)
+          return Promise.all([dsp.fetchInstance(z.id), dsp.fetchLive(z.id)]).then(
+            ([view, live]) => {
+              if (!live.running || live.mute !== false) throw Error('inactiveDsp');
+              return view;
+            },
+          );
         return dsp.fetchInstance(z.id);
       }
       const view = peers.find((v) => v.instanceId === output.id);
@@ -238,6 +308,8 @@ async function readZones(signal?: AbortSignal) {
 }
 function explain(e: unknown) {
   const key = (e as Error).message;
+  if (/Connection (error to Snapserver RPC: fetch failed|timeout to Snapserver RPC)/.test(key))
+    return label('snapserverUnavailable');
   return te('calibration.' + key) ? label(key) : key;
 }
 async function run(id: string, automatic = false) {
@@ -269,8 +341,9 @@ async function run(id: string, automatic = false) {
         phase.value = solo ? zoneName(solo) : label('together');
       },
       (value) => (peak.value = value),
-      new Map(outputs.value.map((item) => [item.key, item.clientId])),
+      playbackIds.value,
       timed.value,
+      useServer.value ? play : undefined,
     );
     signal.throwIfAborted();
     await readZones(signal);
@@ -278,7 +351,10 @@ async function run(id: string, automatic = false) {
     takes.value[id] = take;
     lastSeat = id;
   } catch (e) {
-    if (!signal.aborted) error.value = [phase.value, explain(e)].filter(Boolean).join(' · ');
+    if (!signal.aborted)
+      error.value = [phase.value, explain(e), peak.value > 0 ? peakLabel.value : '']
+        .filter(Boolean)
+        .join(' · ');
   } finally {
     controller = undefined;
     active.value = '';
@@ -381,11 +457,53 @@ function line(values: number[]) {
         >
       </PageHeader>
       <LocalHttps v-if="needsHttps" />
+      <Card :title="label('serverTitle')">
+        <div class="space-y-3">
+          <label class="flex items-center gap-2">
+            <input type="checkbox" v-model="useServer" :disabled="busy || !!serverOrigin" />
+            {{ label('otherServer') }}
+          </label>
+          <template v-if="useServer">
+            <p class="text-text-muted">{{ label('serverHelp') }}</p>
+            <div class="flex flex-wrap items-center gap-3">
+              <template v-if="!serverOrigin">
+                <input
+                  type="url"
+                  v-model.trim="serverAddress"
+                  :disabled="busy"
+                  :aria-label="label('serverAddress')"
+                  placeholder="https://192.168.1.20:3443"
+                  class="min-w-0 flex-1 rounded-lg border border-line bg-inset px-3 py-2"
+                />
+                <Button :disabled="busy || !serverAddress" @click="connectServer(serverAddress)">{{
+                  label('pairServer')
+                }}</Button>
+              </template>
+              <template v-else>
+                <p role="status" class="break-all">
+                  {{ serverOrigin }} · {{ label(authorized.length ? 'serverReady' : 'waiting') }}
+                </p>
+                <Button :disabled="busy" variant="secondary" @click="disconnectServer">{{
+                  label('disconnect')
+                }}</Button>
+              </template>
+            </div>
+            <p v-if="authorized.length" class="text-text-muted">
+              {{ authorized.map((o) => o.name).join(' · ') }}
+            </p>
+            <p v-if="missingApproval && authorized.length" class="text-danger">
+              {{ label('unauthorizedZone') }}
+            </p>
+            <p v-if="serverProblem" role="alert" class="text-danger">{{ label(serverProblem) }}</p>
+          </template>
+          <p v-else class="text-text-muted">{{ label('localServer') }}</p>
+        </div>
+      </Card>
       <details class="rounded-xl border border-line bg-brand-surface p-4">
         <summary class="cursor-pointer font-semibold">
-          {{ label('link') }} {{ origin ? ' · ' + origin : '' }}
+          {{ label(useServer ? 'extraOutputs' : 'link') }} {{ origin ? ' · ' + origin : '' }}
         </summary>
-        <p class="my-3 text-text-muted">{{ label('linkHelp') }}</p>
+        <p class="my-3 text-text-muted">{{ label(useServer ? 'extraHelp' : 'linkHelp') }}</p>
         <div class="flex flex-wrap items-center gap-3">
           <template v-if="!origin">
             <input
@@ -481,7 +599,11 @@ function line(values: number[]) {
                   </option>
                 </select>
               </label>
+              <Button v-if="mic" :disabled="busy" variant="secondary" @click="checkInput">{{
+                label('checkInput')
+              }}</Button>
             </div>
+            <p v-if="mic" class="text-text-muted">{{ label('testHelp') }}</p>
             <p v-if="verification" role="status" class="font-medium">{{ label('savedVerify') }}</p>
             <div class="flex flex-wrap gap-2">
               <Button
