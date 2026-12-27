@@ -45,7 +45,7 @@ router.get('/snapcast-channels', async (_req: Request, res: Response) => {
 router.get('/snapcast-releases/:pkg', async (req: Request, res: Response) => {
     const pkg = req.params.pkg;
     if (pkg !== 'snapserver' && pkg !== 'snapclient') return res.status(400).json({ error: 'Invalid package' });
-    try { res.json({ releases: await systemService.getSnapcastReleases(pkg) }); }
+    try { res.json(await systemService.getSnapcastReleases(pkg)); }
     catch (error: any) { res.status(502).json({ error: error.message }); }
 });
 
@@ -174,8 +174,9 @@ router.post('/update/:pkg', (req: Request, res: Response) => {
     if (pkg !== 'snapserver' && pkg !== 'snapclient' && pkg !== 'ffmpeg' && pkg !== 'shairport-sync' && pkg !== 'snap-ctrl' && pkg !== 'mpd' && pkg !== 'mympd') {
          return res.status(400).json({ error: 'Invalid package name' });
     }
-    const { clean } = req.body;
-    startJob(res, `Update ${pkg}`, () => systemService.updatePackage(pkg as any, clean));
+    const { clean = false } = req.body ?? {};
+    if (typeof clean !== 'boolean') return res.status(400).json({ error: 'clean must be a boolean' });
+    startJob(res, `Update ${pkg}`, () => systemService.updatePackage(pkg, clean));
 });
 
 router.post('/update-node', (req: Request, res: Response) => {

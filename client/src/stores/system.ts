@@ -107,6 +107,7 @@ export const useSystemStore = defineStore('system', () => {
    * tasks like compiling shairport-sync no longer hold an HTTP request open.
    */
   async function runJob(endpoint: string, body: Record<string, unknown> | null, message: string): Promise<void> {
+    error.value = '';
     loadingMessage.value = message;
     jobLog.value = [];
     loading.value = true;
@@ -124,7 +125,7 @@ export const useSystemStore = defineStore('system', () => {
         const lastLine = job.log?.length ? job.log[job.log.length - 1] : '';
         loadingMessage.value = lastLine ? `${message} — ${lastLine}` : message;
         if (job.status === 'done') return;
-        if (job.status === 'error') throw new Error(job.error || 'Task failed');
+        if (job.status !== 'running') throw new Error(job.error || 'Task failed');
       }
     } catch (err: any) {
       error.value = err.message;
@@ -165,12 +166,12 @@ export const useSystemStore = defineStore('system', () => {
 
   async function updatePackage(pkg: 'snapserver' | 'snapclient' | 'ffmpeg' | 'shairport-sync' | 'snap-ctrl' | 'mpd' | 'mympd', clean: boolean = false) {
     const label = pkg === 'shairport-sync' ? 'Shairport Sync (AirPlay 2)' : pkg === 'mpd' ? 'MPD' : pkg === 'mympd' ? 'myMPD' : pkg;
-    await runJob(`/system/update/${pkg}`, { clean }, `Updating ${label}...`);
-    await Promise.all([
-        checkInstalled(pkg as any),
-        checkVersion(pkg as any),
-        checkAvailableVersion(pkg as any)
-    ]);
+    try {
+      await runJob(`/system/update/${pkg}`, { clean }, `Updating ${label}...`);
+    } finally {
+      // A service restart can fail after dpkg installed the new version.
+      await Promise.all([checkInstalled(pkg), checkVersion(pkg), checkAvailableVersion(pkg)]);
+    }
   }
 
   async function updateNodeJs(version: string = '22') {
@@ -315,6 +316,7 @@ export const useSystemStore = defineStore('system', () => {
     availableVersions,
     updatesAvailable,
     checkInstalled,
+    checkAvailableVersion,
     controlService,
     installPackage,
     updatePackage,

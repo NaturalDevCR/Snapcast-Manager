@@ -110,7 +110,7 @@ function stubNeedsSudo(impl: NeedsSudoFn): () => void {
 function stubRunRecording(calls: Call[]): () => void {
   return stubRun(async (bin: string, args: string[], opts?: unknown) => {
     calls.push({ bin, args, opts });
-    return { stdout: '', stderr: '' };
+    return { stdout: bin === 'dpkg' ? 'Status: install ok installed' : '', stderr: '' };
   });
 }
 
@@ -418,7 +418,7 @@ test('remove() rejects an empty package array without calling run()', async () =
 // was exactly this kind of claimed-but-untested split turning out false, so
 // this asserts the literal argv, not just "doesn't throw".
 
-test('isInstalled() calls dpkg -s <pkg> via argv and returns true on zero exit', async () => {
+test('isInstalled() calls dpkg -s <pkg> via argv and returns true for a configured package', async () => {
   const calls: Call[] = [];
   const restoreRun = stubRunRecording(calls);
   const restoreSudo = stubNeedsSudo(() => false);
@@ -515,5 +515,19 @@ test('isInstalled() rejects an invalid package name without calling run()', asyn
     assert.equal(called, false);
   } finally {
     restoreRun();
+  }
+});
+
+test('dpkg can know a removed or incompletely configured package', async () => {
+  for (const state of ['config-files', 'unpacked', 'half-configured', 'installed']) {
+    const restoreRun = stubRun(async () => ({
+      stdout: `Package: snapclient\nStatus: install ok ${state}\nVersion: 0.35.0-1\n`,
+      stderr: '',
+    }));
+    try {
+      assert.equal(await isInstalled('snapclient'), state === 'installed', state);
+    } finally {
+      restoreRun();
+    }
   }
 });

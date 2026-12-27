@@ -198,6 +198,10 @@ async function handleInstall() {
     uiStore.showToast(t('clientDashboard.failedToast') + err.message, 'error');
   }
   await systemStore.refreshAll();
+  await refreshOutputs();
+}
+
+async function refreshOutputs() {
   if (systemStore.installedPackages.snapclient) {
     await Promise.all([instanceStore.fetchInstances(), instanceStore.fetchOutputs()]);
     void loadDiagnostics();
@@ -221,6 +225,8 @@ async function performUpdate(clean: boolean) {
     uiStore.showToast(clean ? t('clientDashboard.snapclientReinstalled') : t('clientDashboard.snapclientUpdated'), 'success');
   } catch (err: any) {
     uiStore.showToast(t('clientDashboard.failedToast') + err.message, 'error');
+  } finally {
+    await refreshOutputs();
   }
 }
 
@@ -269,13 +275,12 @@ function dspBadge(inst: SnapclientInstance): { label: string; variant: 'success'
   return { label: t('dsp.badgeOn'), variant: 'success' };
 }
 
-onMounted(async () => {
+async function refreshClient() {
   await Promise.all([systemStore.refreshAll(), dspStore.fetchStatus()]);
-  if (systemStore.installedPackages.snapclient) {
-    await Promise.all([instanceStore.fetchInstances(), instanceStore.fetchOutputs()]);
-    void loadDiagnostics();
-  }
-});
+  await refreshOutputs();
+}
+
+onMounted(refreshClient);
 </script>
 
 <template>
@@ -284,7 +289,7 @@ onMounted(async () => {
 
       <PageHeader :title="t('clientDashboard.title')" :description="t('clientDashboard.subtitle')">
         <template #actions>
-          <Button variant="subtle" :loading="systemStore.loading" @click="systemStore.refreshAll()">
+          <Button variant="subtle" :loading="systemStore.loading" @click="refreshClient">
             <span v-if="!systemStore.loading" class="material-symbols-outlined text-[1.1rem]" aria-hidden="true">refresh</span>
             {{ t('clientDashboard.syncAll') }}
           </Button>
@@ -334,7 +339,7 @@ onMounted(async () => {
                 <span class="material-symbols-outlined text-[1rem] transition-transform group-open:rotate-180" aria-hidden="true">expand_more</span>
               </summary>
               <div class="px-3 pb-3">
-                <SnapcastChannelPicker pkg="snapclient" />
+                <SnapcastChannelPicker pkg="snapclient" @finished="refreshOutputs" />
               </div>
             </details>
           </ServiceCard>

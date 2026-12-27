@@ -8,11 +8,14 @@
   "snapcastOfficial": "Snapcast oficial",
   "snapcastBeta": "Beta de NaturalDevCR",
   "snapcastVersion": "Versión",
-  "snapcastLatestBeta": "Última beta",
+  "snapcastLatestBeta": "Última beta compatible",
   "snapcastNoBeta": "No hay paquetes beta disponibles para este equipo.",
   "snapcastChanges": "Cambios de esta versión",
   "snapcastKeepConfig": "Instala o cambia de versión conservando tu configuración.",
   "snapcastInstallBeta": "Instalar beta",
   "snapcastInstallOfficial": "Instalar versión oficial",
-  "snapcastInstalledVersion": "Paquete instalado"
+  "snapcastInstalledVersion": "Paquete instalado",
+  "snapcastMissingPin": "La versión {tag} ya no está disponible para este equipo. Elige otra versión.",
+  "snapcastOlderBuild": "La beta {tag} no tiene un paquete compatible con este equipo.",
+  "retry": "Reintentar"
 }

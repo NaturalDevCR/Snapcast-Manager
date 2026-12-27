@@ -77,6 +77,14 @@ function stubNeedsSudo(value: boolean): () => void {
   return stubModuleFn(execModule, 'needsSudo', () => value);
 }
 
+function debOutput(bin: string, args: string[], status = 'installed') {
+  if (bin === 'dpkg-deb') {
+    const pkg = path.basename(args[1]).startsWith('snapclient') ? 'snapclient' : 'snapserver';
+    return { stdout: `Package: ${pkg}\nVersion: 0.29.0-1\n`, stderr: '' };
+  }
+  return { stdout: bin === 'dpkg-query' ? `${status} 0.29.0-1` : '', stderr: '' };
+}
+
 function stubRunRecording(calls: Call[]): () => void {
   return stubRun(async (bin: string, args: string[], opts?: unknown) => {
     calls.push({ bin, args, opts });
@@ -88,7 +96,7 @@ function stubRunRecording(calls: Call[]): () => void {
     if (bin === 'wget') {
       fs.writeFileSync(args[1], 'stub-deb-content-for-tests');
     }
-    return { stdout: '', stderr: '' };
+    return debOutput(bin, args);
   });
 }
 
@@ -1475,34 +1483,18 @@ test('uninstallPackage() generic branch (ffmpeg) logs progress before and after 
 });
 
 // ============================================================
-// postSnapclientInstall() (private) -- stop/disable the default package
-// service, tolerating failure, then delegate to snapclientInstanceService
-// ============================================================
-
-test('postSnapclientInstall() stops/disables the default snapclient service (tolerating failure) then calls postInstallSetup()', async () => {
-  const calls: Call[] = [];
-  const restoreSudo = stubNeedsSudo(false);
-  const restoreRun = stubRun(async (bin: string, args: string[]) => {
-    calls.push({ bin, args });
-    throw new Error('unit not found'); // both stop/disable "fail" -- must be tolerated
-  });
-  let postInstallSetupCalled = false;
-  const restoreSetup = stubModuleFn(snapclientInstancesModule.snapclientInstanceService, 'postInstallSetup', async () => {
-    postInstallSetupCalled = true;
-  });
-  try {
-    const service = freshService();
-    await (service as any).postSnapclientInstall();
-    assert.deepEqual(calls.map(c => `${c.bin} ${c.args.join(' ')}`), [
-      'systemctl stop snapclient.service',
-      'systemctl disable snapclient.service',
-    ]);
-    assert.equal(postInstallSetupCalled, true);
-  } finally {
-    restoreRun();
-    restoreSudo();
-    restoreSetup();
-  }
+test('postSnapclientInstall tolerates a missing stock service and attempts cleanup only once', async t => {
+  const calls: string[] = [];
+  t.after(stubNeedsSudo(false));
+  t.after(stubRun(async (bin, args) => {
+    if (bin === 'systemctl') {
+      calls.push(args.join(' '));
+      throw new Error('unit not found');
+    }
+    return { stdout: '', stderr: '' };
+  }));
+  await freshService().postSnapclientInstall();
+  assert.deepEqual(calls, ['stop snapclient.service', 'disable snapclient.service']);
 });
 
 // ============================================================
@@ -1563,7 +1555,7 @@ async function snapserverUpdate(selection: any, dpkgVersion: string, latestTag: 
   const restoreAsset = stubModuleFn(channels, 'selectBetaAsset', () => ({}));
   const restoreRunImpl = stubRun(async (bin: string) =>
     bin === 'dpkg-query'
-      ? { stdout: dpkgVersion, stderr: '' }
+      ? { stdout: `installed ${dpkgVersion}`, stderr: '' }
       : { stdout: 'amd64', stderr: '' },
   );
   const restoreFetch = stubFetch(async () => ({
@@ -1836,7 +1828,7 @@ test('updateSnapserverFromGitHub() runs `dpkg --print-architecture` via argv and
   }
 });
 
-test('updateSnapclientFromGitHub() runs `dpkg --print-architecture` via argv, delegates to executeDebUpdate(), then postSnapclientInstall()', async () => {
+test('updateSnapclientFromGitHub() runs `dpkg --print-architecture` via argv, delegates to executeDebUpdate()', async () => {
   const restoreFetch = stubFetch(async () => jsonResponse(200, {
     tag_name: 'v0.29.0',
     assets: [{ name: 'snapclient_0.29.0-1_amd64_bookworm.deb', browser_download_url: 'https://example.com/snapclient.deb', size: 54321, digest: 'sha256:def456' }],
@@ -1852,13 +1844,10 @@ test('updateSnapclientFromGitHub() runs `dpkg --print-architecture` via argv, de
     executeDebUpdateCalls.push(args);
     return 'snapclient updated successfully.';
   };
-  let postInstallCalled = false;
-  (service as any).postSnapclientInstall = async () => { postInstallCalled = true; };
   try {
     const result = await (service as any).updateSnapclientFromGitHub(true);
     assert.equal(result, 'snapclient updated successfully.');
     assert.deepEqual(executeDebUpdateCalls, [['https://example.com/snapclient.deb', 'snapclient_0.29.0-1_amd64_bookworm.deb', true, 'snapclient', 54321, 'sha256:def456']]);
-    assert.equal(postInstallCalled, true);
   } finally {
     restoreFetch();
     restoreRun();
@@ -1880,7 +1869,7 @@ test('executeDebUpdate() happy path (dpkg succeeds): apt update, download to a p
       wgetDestDir = path.dirname(args[1]);
       fs.writeFileSync(args[1], 'stub-deb-content-for-tests');
     }
-    return { stdout: '', stderr: '' };
+    return debOutput(bin, args);
   });
   try {
     const service = freshService();
@@ -1889,9 +1878,11 @@ test('executeDebUpdate() happy path (dpkg succeeds): apt update, download to a p
 
     const bins = calls.map(c => `${c.bin} ${c.args.join(' ')}`);
     assert.deepEqual(bins, [
-      'apt-get update',
       'wget -qO ' + path.join(wgetDestDir, 'snapserver_0.29.0.deb') + ' https://example.com/snapserver_0.29.0.deb',
+      'dpkg-deb -f ' + path.join(wgetDestDir, 'snapserver_0.29.0.deb') + ' Package Version',
+      'apt-get update',
       'dpkg -i --force-confdef --force-confold ' + path.join(wgetDestDir, 'snapserver_0.29.0.deb'),
+      'dpkg-query -W -f=${db:Status-Status} ${Version} snapserver',
       'mkdir -p /var/lib/snapserver',
       'chown -R snapserver:snapserver /var/lib/snapserver',
       'usermod -d /var/lib/snapserver snapserver',
@@ -1910,7 +1901,7 @@ test('executeDebUpdate() happy path (dpkg succeeds): apt update, download to a p
   }
 });
 
-test('executeDebUpdate() snapclient happy path: post-install is just daemon-reload + restart snapclient', async () => {
+test('executeDebUpdate() snapclient happy path: loads units and disables the stock service', async () => {
   const calls: Call[] = [];
   const restoreSudo = stubNeedsSudo(false);
   const restoreRun = stubRunRecording(calls);
@@ -1919,7 +1910,7 @@ test('executeDebUpdate() snapclient happy path: post-install is just daemon-relo
     const result = await (service as any).executeDebUpdate('https://example.com/snapclient.deb', 'snapclient.deb', false, 'snapclient');
     assert.match(result, /snapclient updated successfully/);
     const bins = calls.map(c => `${c.bin} ${c.args.join(' ')}`);
-    assert.deepEqual(bins.slice(-2), ['systemctl daemon-reload', 'systemctl restart snapclient.service']);
+    assert.deepEqual(bins.filter(b => b.startsWith('systemctl')), ['systemctl daemon-reload', 'systemctl stop snapclient.service', 'systemctl disable snapclient.service']);
     assert.ok(!bins.some(b => b.includes('mkdir -p /var/lib/snapserver')), 'snapclient path must not run the snapserver-specific post-install steps');
   } finally {
     restoreRun();
@@ -1933,7 +1924,7 @@ test('executeDebUpdate() sudo-gates every privileged call via argv (not string c
   const restoreRun = stubRun(async (bin: string, args: string[]) => {
     calls.push({ bin, args });
     if (bin === 'wget') fs.writeFileSync(args[1], 'stub-deb-content-for-tests');
-    return { stdout: '', stderr: '' };
+    return debOutput(bin, args);
   });
   try {
     const service = freshService();
@@ -1953,11 +1944,14 @@ test('executeDebUpdate() sudo-gates every privileged call via argv (not string c
 test('executeDebUpdate() fallback path: dpkg -i failing triggers `apt-get install -f`, unprefixed with DEBIAN_FRONTEND via real env propagation when needsSudo() is false', async () => {
   const calls: Call[] = [];
   const restoreSudo = stubNeedsSudo(false);
+  let queried = false;
   const restoreRun = stubRun(async (bin: string, args: string[], opts?: unknown) => {
     calls.push({ bin, args, opts });
     if (bin === 'wget') fs.writeFileSync(args[1], 'stub-deb-content-for-tests');
     if (bin === 'dpkg') throw new Error('dpkg: dependency problems prevent configuration');
-    return { stdout: '', stderr: '' };
+    const state = queried ? 'installed' : 'unpacked';
+    if (bin === 'dpkg-query') queried = true;
+    return debOutput(bin, args, state);
   });
   try {
     const service = freshService();
@@ -1965,7 +1959,7 @@ test('executeDebUpdate() fallback path: dpkg -i failing triggers `apt-get instal
     assert.match(result, /snapserver updated successfully/);
     const fixCall = calls.find(c => c.bin === 'apt-get' && c.args[0] === 'install' && c.args.includes('-f'));
     assert.ok(fixCall, 'expected an apt-get install -f fallback call');
-    assert.deepEqual(fixCall!.args, ['install', '-f', '-y', '-o', 'Dpkg::Options::=--force-confdef', '-o', 'Dpkg::Options::=--force-confold']);
+    assert.deepEqual(fixCall!.args, ['install', '-f', '-y', '--no-remove', '-o', 'Dpkg::Options::=--force-confdef', '-o', 'Dpkg::Options::=--force-confold']);
     assert.deepEqual((fixCall!.opts as any)?.env, { DEBIAN_FRONTEND: 'noninteractive' });
   } finally {
     restoreRun();
@@ -1976,18 +1970,21 @@ test('executeDebUpdate() fallback path: dpkg -i failing triggers `apt-get instal
 test('executeDebUpdate() fallback path when needsSudo() is true: DEBIAN_FRONTEND=noninteractive is passed as a literal argv element to sudo (sudo parses VAR=value itself)', async () => {
   const calls: Call[] = [];
   const restoreSudo = stubNeedsSudo(true);
+  let queried = false;
   const restoreRun = stubRun(async (bin: string, args: string[], opts?: unknown) => {
     calls.push({ bin, args, opts });
     if (bin === 'wget') fs.writeFileSync(args[1], 'stub-deb-content-for-tests');
     if (bin === 'sudo' && args[0] === 'dpkg') throw new Error('dpkg: dependency problems');
-    return { stdout: '', stderr: '' };
+    const state = queried ? 'installed' : 'unpacked';
+    if (bin === 'dpkg-query') queried = true;
+    return debOutput(bin, args, state);
   });
   try {
     const service = freshService();
     await (service as any).executeDebUpdate('https://example.com/snapserver.deb', 'snapserver.deb', false, 'snapserver');
     const fixCall = calls.find(c => c.bin === 'sudo' && c.args[1] === 'apt-get');
     assert.ok(fixCall, 'expected a sudo-prefixed apt-get install -f fallback call');
-    assert.deepEqual(fixCall!.args, ['DEBIAN_FRONTEND=noninteractive', 'apt-get', 'install', '-f', '-y', '-o', 'Dpkg::Options::=--force-confdef', '-o', 'Dpkg::Options::=--force-confold']);
+    assert.deepEqual(fixCall!.args, ['DEBIAN_FRONTEND=noninteractive', 'apt-get', 'install', '-f', '-y', '--no-remove', '-o', 'Dpkg::Options::=--force-confdef', '-o', 'Dpkg::Options::=--force-confold']);
     // The `env` RunOptions field is NOT needed on this branch -- sudo itself
     // parses the leading VAR=value argv element.
     assert.equal((fixCall!.opts as any)?.env, undefined);
@@ -1999,21 +1996,24 @@ test('executeDebUpdate() fallback path when needsSudo() is true: DEBIAN_FRONTEND
 
 test('executeDebUpdate() rethrows when BOTH dpkg -i and the apt-get install -f fallback fail', async () => {
   const restoreSudo = stubNeedsSudo(false);
+  let queried = false;
   const restoreRun = stubRun(async (bin: string, args: string[]) => {
     if (bin === 'wget') fs.writeFileSync(args[1], 'stub-deb-content-for-tests');
-    if (bin === 'dpkg' || bin === 'apt-get') throw new Error('both failed');
-    return { stdout: '', stderr: '' };
+    if (bin === 'dpkg' || (bin === 'apt-get' && args[0] === 'install')) throw new Error('both failed');
+    const state = queried ? 'installed' : 'unpacked';
+    if (bin === 'dpkg-query') queried = true;
+    return debOutput(bin, args, state);
   });
   try {
     const service = freshService();
-    await assert.rejects(() => (service as any).executeDebUpdate('https://example.com/x.deb', 'x.deb', false, 'snapserver'));
+    await assert.rejects(() => (service as any).executeDebUpdate('https://example.com/x.deb', 'x.deb', false, 'snapserver'), /both failed/);
   } finally {
     restoreRun();
     restoreSudo();
   }
 });
 
-test('executeDebUpdate() clean=true (snapclient): stops the service and purges via dpkg --purge (tolerating failure), removes /etc/default/snapclient, before the apt update/download/install chain', async () => {
+test('executeDebUpdate() clean=true (snapclient): stops the service and purges via dpkg --purge (tolerating failure), removes /etc/default/snapclient, after verifying the download', async () => {
   const calls: Call[] = [];
   const restoreSudo = stubNeedsSudo(false);
   const restoreRun = stubRunRecording(calls);
@@ -2021,11 +2021,11 @@ test('executeDebUpdate() clean=true (snapclient): stops the service and purges v
     const service = freshService();
     await (service as any).executeDebUpdate('https://example.com/snapclient.deb', 'snapclient.deb', true, 'snapclient');
     const bins = calls.map(c => `${c.bin} ${c.args.join(' ')}`);
-    assert.deepEqual(bins.slice(0, 4), [
+    assert.deepEqual(bins.slice(2, 6), [
+      'apt-get update',
       'systemctl stop snapclient.service',
       'dpkg --purge snapclient',
       'rm -f /etc/default/snapclient',
-      'apt-get update',
     ]);
   } finally {
     restoreRun();
@@ -2040,7 +2040,7 @@ test('executeDebUpdate() clean=true (snapclient) tolerates the stop/purge steps 
     if ((bin === 'systemctl' && args[0] === 'stop') || (bin === 'dpkg' && args[0] === '--purge')) {
       throw new Error('unit/package not found');
     }
-    return { stdout: '', stderr: '' };
+    return debOutput(bin, args);
   });
   try {
     const service = freshService();
@@ -2060,11 +2060,11 @@ test('executeDebUpdate() clean=true (snapserver): stops, purges (tolerating fail
     const service = freshService();
     await (service as any).executeDebUpdate('https://example.com/snapserver.deb', 'snapserver.deb', true, 'snapserver');
     const bins = calls.map(c => `${c.bin} ${c.args.join(' ')}`);
-    assert.deepEqual(bins.slice(0, 4), [
+    assert.deepEqual(bins.slice(2, 6), [
+      'apt-get update',
       'systemctl stop snapserver.service',
       'dpkg --purge snapserver',
       'rm -rf /etc/snapserver.conf /etc/snapserver.conf.base /etc/snapserver.conf.d /var/lib/snapserver',
-      'apt-get update',
     ]);
   } finally {
     restoreRun();
@@ -3082,7 +3082,7 @@ test('beta installation pins a release and preserves configuration', async () =>
   service.executeDebUpdate = async (...args: any[]) => { calls.push(args); return 'ok'; };
   try {
     assert.equal(await service.updateSnapserverFromGitHub(false), 'ok');
-    assert.deepEqual(calls, [[asset.browser_download_url, asset.name, false, 'snapserver', asset.size, asset.digest]]);
+    assert.deepEqual(calls, [[asset.browser_download_url, asset.name, false, 'snapserver', asset.size, asset.digest, tag]]);
   } finally { restorePrefs(); restoreReleases(); restoreRun(); }
 });
 
@@ -3098,4 +3098,156 @@ test('an incompatible beta cannot fall back to a different distro or official in
     await assert.rejects(service.updateSnapserverFromGitHub(false), /No.*beta/);
     assert.equal(installed, false);
   } finally { restorePrefs(); restoreReleases(); restoreRun(); }
+});
+
+test('the dashboard offers a newer beta when dpkg reports a tilde version', async () => {
+  assert.equal(await snapserverUpdate({ channel: 'beta' }, '0.35.0~naturaldevcr.beta.4-1', 'v0.35.0-naturaldevcr.beta.7'), true);
+});
+
+const armTag = 'v0.35.0-naturaldevcr.beta.4';
+const x86Tag = 'v0.35.0-naturaldevcr.beta.7';
+function betaFixture(tag: string, arch: string) {
+  const name = `snapclient_${tag.slice(1).replace('-', '.')}-1_${arch}_bookworm.deb`;
+  return {
+    tag_name: tag,
+    assets: [{
+      name, browser_download_url: `https://github.com/NaturalDevCR/snapcast/releases/download/${tag}/${name}`,
+      size: STUB_DEB_CONTENT.length, digest: STUB_DEB_SHA256,
+    }],
+  };
+}
+
+function armClient(t, tag?: string, state = 'installed 0.35.0~naturaldevcr.beta.4-1', distro = 'bookworm') {
+  const calls: string[] = [];
+  t.after(stubNoBackup());
+  t.after(stubNeedsSudo(false));
+  t.after(stubModuleFn(channels, 'readChannels', async () => ({ snapclient: { channel: 'beta', tag } })));
+  t.after(stubModuleFn(channels, 'fetchBetaReleases', async () => [
+    betaFixture(x86Tag, 'amd64'), betaFixture(armTag, 'arm64'),
+  ]));
+  t.after(stubRun(async (bin, args) => {
+    const command = [bin, ...args].join(' ');
+    calls.push(command);
+    if (command === 'systemctl restart snapclient.service') throw new Error('unit masked');
+    if (bin === 'wget') fs.writeFileSync(args[1], STUB_DEB_CONTENT);
+    const stdout = {
+      dpkg: 'arm64', lsb_release: distro, 'dpkg-query': state,
+      'dpkg-deb': 'Package: snapclient\nVersion: 0.35.0~naturaldevcr.beta.4-1',
+    }[bin] ?? '';
+    return { stdout, stderr: '' };
+  }));
+  return { service: freshService(), calls };
+}
+
+test('latest compatible beta on an ARM client works with a masked stock unit', async t => {
+  const { service, calls } = armClient(t);
+  await service.updatePackage('snapclient', false);
+  assert.ok(calls.some(c => c.startsWith('wget ') && c.includes(armTag)));
+  assert.deepEqual(calls.filter(c => c.endsWith(' snapclient.service')), [
+    'systemctl stop snapclient.service', 'systemctl disable snapclient.service',
+  ]);
+  assert.equal(await service.getPackageVersion('snapclient'), armTag);
+  assert.equal(await service.isUpdateAvailable('snapclient'), false);
+});
+
+test('an incompatible pin is not advertised or silently replaced by a different build', async t => {
+  const { service, calls } = armClient(t, x86Tag);
+  assert.equal(await service.getLatestAvailableVersion('snapclient'), 'unknown');
+  await assert.rejects(service.updatePackage('snapclient'), /arm64.*bookworm/);
+  assert.ok(!calls.some(c => c.startsWith('wget ')));
+});
+
+test('a beta job fails if a different version is still installed', async t => {
+  const { service } = armClient(t, armTag, 'installed 0.35.0-1');
+  await assert.rejects(service.installPackage('snapclient'), /expected.*beta.4/i);
+});
+
+test('a failed clean download leaves the current package and configuration intact', async t => {
+  const calls: Call[] = [];
+  t.after(stubNeedsSudo(false));
+  t.after(stubRunRecording(calls));
+  await assert.rejects(freshService().executeDebUpdate('https://example.com/x.deb', 'x.deb', true, 'snapclient', 3), /size mismatch/);
+  assert.ok(!calls.some(c => ['systemctl', 'rm', 'dpkg'].includes(c.bin)));
+});
+
+test('failed dpkg cannot turn into success just because apt found nothing to fix', async t => {
+  t.after(stubNeedsSudo(false));
+  t.after(stubRun(async (bin, args) => {
+    if (bin === 'wget') fs.writeFileSync(args[1], STUB_DEB_CONTENT);
+    if (bin === 'dpkg') throw new Error('package database is locked');
+    return { stdout: bin === 'dpkg-query' ? 'installed 0.34.0-1' : 'Package: snapclient\nVersion: 0.35.0-1', stderr: '' };
+  }));
+  await assert.rejects(freshService().executeDebUpdate('https://example.com/x.deb', 'x.deb', false, 'snapclient'), /locked/);
+});
+
+test('one failed instance restart does not prevent the remaining active outputs from restarting', async t => {
+  t.after(stubNeedsSudo(false));
+  const svc = snapclientInstancesModule.snapclientInstanceService;
+  t.after(stubModuleFn(svc, 'listInstances', async () => [
+    { id: 'a', name: 'Living room', status: 'active' },
+    { id: 'b', name: 'Patio', status: 'inactive' },
+    { id: 'c', name: 'Kitchen', status: 'active' },
+  ]));
+  const restarted: string[] = [];
+  t.after(stubModuleFn(svc, 'controlInstance', async id => {
+    restarted.push(id);
+    if (id === 'a') throw new Error('failed');
+    return true;
+  }));
+  t.after(stubRunRecording([]));
+  await assert.rejects(freshService().postSnapclientInstall(), /Living room/);
+  assert.deepEqual(restarted, ['a', 'c']);
+});
+
+test('concurrent release checks share one request and recover after a GitHub error', async t => {
+  const service = freshService();
+  let requests = 0;
+  t.after(stubFetch(async () => {
+    requests++;
+    return requests === 1 ? jsonResponse(503, {}) : jsonResponse(200, { tag_name: 'v0.35.0' });
+  }));
+  const check = () => service.getLatestGitHubRelease('badaix', 'snapcast');
+  const outcomes = await Promise.allSettled([check(), check()]);
+  assert.deepEqual(outcomes.map(r => r.status), ['rejected', 'rejected']);
+  assert.equal((await check()).tag_name, 'v0.35.0');
+  assert.equal(requests, 2);
+});
+
+test('a slow dashboard request cannot overwrite newer package data after a channel switch', async t => {
+  const service = freshService();
+  t.after(stubModuleFn(service, 'getServiceStatus', async () => 'active'));
+  t.after(stubModuleFn(service, 'getPackageVersion', async () => 'v0.35.0'));
+  t.after(stubModuleFn(service, 'isInstalled', async () => true));
+  t.after(stubModuleFn(service, 'isUpdateAvailable', async () => false));
+  const slow = Promise.withResolvers<string>();
+  let switched = false;
+  t.after(stubModuleFn(service, 'getLatestAvailableVersion', async pkg =>
+    pkg === 'snapclient' && !switched ? slow.promise : armTag,
+  ));
+  const first = service.getDashboardMetrics();
+  switched = true;
+  service.invalidatePackageCache();
+  assert.equal((await service.getDashboardMetrics()).available.snapclient, armTag);
+  slow.resolve('v0.35.0');
+  await first;
+  assert.equal((await service.getDashboardMetrics()).available.snapclient, armTag);
+});
+
+test('a release with the wrong internal version is rejected before purging', async t => {
+  const calls: Call[] = [];
+  t.after(stubRunRecording(calls));
+  await assert.rejects(freshService().executeDebUpdate('https://example.com/snapclient.deb', 'snapclient.deb', true, 'snapclient', undefined, undefined, armTag), /Invalid download/);
+  assert.deepEqual(calls.map(c => c.bin), ['wget', 'dpkg-deb']);
+});
+
+test('Raspberry Pi OS can identify Trixie even if lsb_release has no codename', async t => {
+  t.after(stubRun(async () => ({ stdout: 'n/a\n', stderr: '' })));
+  t.after(stubModuleFn(fsPromisesDefault, 'readFile', async () => 'ID=raspbian\nVERSION_ID="13"\n'));
+  assert.equal(await freshService().getDistroCodename(), 'trixie');
+});
+
+test('a missing distro identifier never makes a Bookworm beta compatible by default', async t => {
+  const { service } = armClient(t, undefined, undefined, '');
+  t.after(stubModuleFn(fsPromisesDefault, 'readFile', async () => 'ID=unknown\n'));
+  assert.deepEqual((await service.getSnapcastReleases('snapclient')).releases, []);
 });
