@@ -8,6 +8,11 @@ each `release.yml` run (see .github/workflows/release.yml) -- do not hand
 edit entries below; amend the source commit message instead and
 regenerate.
 
+## [0.11.1] - 2026-12-27
+
+### 🚀 Features
+
+- *(https)* Offer optional self-signed HTTPS for local microphone testing
 ## [0.11.0] - 2026-12-27
 
 ### 🚀 Features
