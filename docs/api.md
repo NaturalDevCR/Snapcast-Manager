@@ -1474,6 +1474,19 @@ Package/service management, jobs, backups. Long-running operations
 (install/update/uninstall/update-node/install-snap-ctrl) return a `202`
 with a `jobId`; the client polls `GET /api/system/jobs/:id`.
 
+### `GET /api/system/https` and `PUT /api/system/https` — AUTH
+
+The local HTTPS controller in `server/src/localHttps.ts` returns `enabled`,
+`port`, `direct` (native TLS connection) and `failed` (startup failure).
+While active it includes the public PEM certificate, SHA-256 fingerprint
+and expiration in `certificate`, `fingerprint` and `expires`.
+
+Send `{"enabled":true,"port":3443}` to enable the listener or
+`{"enabled":false}` to disable it from HTTP or a proxy terminating TLS.
+Invalid ports outside the integer range 1024–65535 return 400.
+An occupied port, concurrent change, activation while already running
+or change through the native TLS listener returns 409. HTTP stays up.
+
 ### `GET /api/system/dashboard` — AUTH
 
 Returns dashboard metrics: per-package installed/version/available-version

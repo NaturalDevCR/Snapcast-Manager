@@ -29,7 +29,7 @@ the installer does, not *why* it's structured that way.
   installed, the installer detects and keeps it rather than overriding it.
 - **Privileges**: root, or a user that can `sudo`. If neither is available,
   the installer exits immediately with an error.
-- **Tools installed automatically if missing**: `curl`, `ffmpeg`,
+- **Tools installed automatically if missing**: `curl`, `openssl`, `ffmpeg`,
   `lsb-release`, `alsa-utils` (`aplay`, `amixer`, `alsamixer` for
   snapclient instances), and `build-essential` (needed to compile the
   `better-sqlite3` native module). On the remote/curl-piped install path,
@@ -141,7 +141,7 @@ twice.
 
 ### Checking system requirements
 
-Checks for `curl`, `ffmpeg`, `lsb-release`, `alsa-utils`, `make`/`build-essential` (needed
+Checks for `curl`, `openssl`, `ffmpeg`, `lsb-release`, `alsa-utils`, `make`/`build-essential` (needed
 for `better-sqlite3`'s native compilation step), and Node.js. If Node.js is
 missing, it offers Node 22 via NodeSource. If a different version is already
 present, it's left alone — the script only reports what it detected.
@@ -240,6 +240,42 @@ it says plainly that nothing is running.
 3. From there you land on the main Dashboard, with the rest of the app
    (Routing, Pipe Sources, Server Config, Tools, Watchdogs, Security,
    Logs, Diagnostics) available from the navigation.
+
+## Local HTTPS for testing
+
+HTTP stays on its configured port. The optional HTTPS listener starts disabled.
+Use it on a trusted LAN to try a measurement microphone without a reverse proxy.
+
+1. Open **Security → Local HTTPS for testing** on the Manager over HTTP.
+   Choose an unused TCP port (default `3443`) and select **Enable HTTPS**.
+   The same control appears on the calibration page over insecure HTTP.
+2. From the server console or an existing trusted SSH connection, check
+   the SHA-256 fingerprint against the browser's certificate details.
+   To display the fingerprint on the server, run
+
+   ```sh
+   sudo openssl x509 -in /var/lib/snapcast-manager/https/local.pem -noout -fingerprint -sha256
+   ```
+
+   The service also logs the fingerprint on activation. Never copy the
+   server's `local.pem` file as it includes the private key.
+3. Use **Download public certificate** if your laptop needs an explicit
+   trust entry. Verify its fingerprint before trusting it. Open the HTTPS
+   link using the Manager's LAN IP, e.g. `https://192.168.1.20:3443`.
+   Sign in again and allow the browser to use the microphone. Sessions
+   and local room plans are separate for each protocol, host and port.
+   If the browser still rejects the certificate, use a trusted reverse proxy.
+4. To switch to NPMplus, proxy the original HTTP port and verify the new
+   URL. Disable local HTTPS from the HTTP page or the proxy. This closes
+   the extra port and ends any active connections to it.
+
+The certificate includes localhost, the system hostname and interface IPs
+at issuance. After an IP change, turn HTTPS off and on to refresh missing
+names. Certificates are valid for 180 days. Restarting the service or
+re-enabling HTTPS renews an expired certificate. Verify any new fingerprint
+before trusting the replacement. The installer keeps TLS state in a private
+directory outside Manager backups and deletes it on uninstall. If a saved
+port becomes unavailable, HTTP stays online so you can change it.
 
 ## Update/upgrade path
 

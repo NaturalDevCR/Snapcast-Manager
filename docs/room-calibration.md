@@ -5,6 +5,11 @@ Snapserver. Connect a USB measurement microphone to the computer running
 the browser. Use HTTPS or localhost and a browser with AudioWorklet.
 CamillaDSP must be enabled and running on each selected output.
 
+For LAN testing, [enable local HTTPS](installation.md#local-https-for-testing)
+in **Security** on each Manager. Verify both certificates and sign in on
+both HTTPS origins before linking. Set up the room plan on the HTTPS origin
+you will use for measurement.
+
 ## Link a second Manager
 
 1. Sign in to both Managers in the same browser. Each needs its own origin.
