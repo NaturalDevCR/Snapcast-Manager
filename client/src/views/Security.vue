@@ -3,6 +3,7 @@ import { ref, computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useUIStore } from '../stores/ui';
 import { fetchApi } from '../utils/api';
+import LocalHttps from '../components/LocalHttps.vue';
 import Layout from '../components/Layout.vue';
 import Button from '../components/ui/Button.vue';
 import PageHeader from '../components/ui/PageHeader.vue';
@@ -105,6 +106,7 @@ const handleExportBackup = async () => {
     <PageHeader :title="t('security.title')" :description="t('security.subtitle')" />
 
     <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+      <LocalHttps class="md:col-span-2" />
       <!-- Change Password -->
       <Card :title="t('security.changePasswordTitle')">
         <template #icon>

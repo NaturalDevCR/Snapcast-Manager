@@ -8,6 +8,7 @@ coverage/
 
 .stitch_screens/
 server/data/
+server/.local-https/
 .claude/
 
 # SQLite databases (runtime data, never commit)

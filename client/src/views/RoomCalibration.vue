@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
+import LocalHttps from '../components/LocalHttps.vue';
 import Layout from '../components/Layout.vue';
 import Card from '../components/Card.vue';
 import PageHeader from '../components/ui/PageHeader.vue';
@@ -82,6 +83,7 @@ const takes = ref<Record<string, Take>>({});
 const verification = ref<Verification | null>(null);
 let lastSeat = '';
 const baseline = ref<MeasuredOutput[]>([]);
+const needsHttps = !window.isSecureContext && window.location.protocol === 'http:';
 const supported = window.isSecureContext && !!navigator.mediaDevices && !!window.AudioWorkletNode;
 let controller: AbortController | undefined;
 
@@ -378,6 +380,7 @@ function line(values: number[]) {
           ></template
         >
       </PageHeader>
+      <LocalHttps v-if="needsHttps" />
       <details class="rounded-xl border border-line bg-brand-surface p-4">
         <summary class="cursor-pointer font-semibold">
           {{ label('link') }} {{ origin ? ' · ' + origin : '' }}

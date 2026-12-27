@@ -24,5 +24,22 @@
   "backupDownloaded": "Backup downloaded successfully",
   "downloadBackupFailed": "Failed to download backup",
   "exportFailed": "Export failed: {status}",
-  "passwordMismatch": "The new passwords don't match."
+  "passwordMismatch": "The new passwords don't match.",
+  "https": {
+    "title": "Local HTTPS for testing",
+    "intro": "Use a self-signed certificate to connect from a laptop on a trusted network. HTTP remains available for NPMplus or another reverse proxy.",
+    "port": "HTTPS port",
+    "enable": "Enable HTTPS",
+    "disable": "Disable local HTTPS",
+    "active": "Local HTTPS active",
+    "trust": "Check the fingerprint against the server log before trusting the certificate. If the browser blocks microphone access, trust the verified certificate on your laptop or use a proxy with a valid certificate.",
+    "expires": "Expires",
+    "download": "Download public certificate",
+    "session": "Open the link on your local network and sign in again. Plans saved over HTTP stay separate. If the host IP has changed, disable and enable HTTPS again to update the certificate.",
+    "direct": "To disable this port, open Security over HTTP or through your reverse proxy.",
+    "failure": "Could not configure HTTPS. Check that OpenSSL is installed and review the Snapcast Manager log.",
+    "portBusy": "That port is already in use. Choose another.",
+    "failedStart": "Could not start HTTPS on the saved port. Try another port or disable local HTTPS.",
+    "retry": "Retry"
+  }
 }

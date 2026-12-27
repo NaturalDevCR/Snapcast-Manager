@@ -117,6 +117,8 @@ does, the update/uninstall paths, and the first-run experience, see the full
 Once finished, open your browser at `http://<YOUR-SERVER-IP>:3000` (or
 whichever port you chose) — the Setup Wizard will greet you on first run.
 
+For microphone tests on a trusted LAN, open **Security** and [enable local HTTPS](docs/installation.md#local-https-for-testing) on port 3443. HTTP remains available for your reverse proxy.
+
 ### Requirements
 
 - **OS**: Linux — Debian, Ubuntu, or Raspberry Pi OS (the installer hard-checks for a Linux host and is written for `apt`-based distros).

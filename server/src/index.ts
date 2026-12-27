@@ -4,7 +4,8 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import path from 'path';
-import authRouter from './auth';
+import authRouter, { authenticateToken } from './auth';
+import { LocalHttps } from './localHttps';
 import systemRouter, { backupScheduleService } from './routes/system';
 import configRouter from './routes/config';
 import snapshotRouter from './routes/snapshot';
@@ -32,6 +33,7 @@ import db from './database';
 const log = logger.child({ component: 'index' });
 
 const app = express();
+const localHttps = new LocalHttps(app);
 const PORT = process.env.PORT || 3000;
 
 // Task 27, Part 2: hard bound on the graceful-shutdown sequence (see
@@ -61,30 +63,10 @@ const SHUTDOWN_TIMEOUT_MS = 10_000;
 // style-src/font-src must explicitly allow just those two hosts -- no
 // other external host is allowed beyond them. Tighten this back to
 // helmet's plain defaults once fonts are self-hosted.
-// Post-v0.3.1 fix (found for real: a user's browser refused to load ANY
-// static asset -- CSS/JS/manifest/icons all failed with
-// ERR_SSL_PROTOCOL_ERROR, in a fresh incognito window too, ruling out
-// cached HSTS -- immediately after installing and visiting the app over
-// plain HTTP, its documented default deployment model with no reverse
-// proxy). `helmet.contentSecurityPolicy.getDefaultDirectives()` includes
-// `upgrade-insecure-requests` by default, and the spread below never
-// excluded it -- that CSP directive tells the browser to rewrite EVERY
-// same-page resource request (scripts, styles, images, fonts) from `http:`
-// to `https:` before even sending it, regardless of what protocol the page
-// itself loaded over. This app has no built-in TLS listener (see
-// SECURITY.md's/README's own "should not be exposed directly to the
-// public internet without a reverse proxy and TLS" guidance -- TLS, if
-// any, terminates at an admin-provided reverse proxy, never in this Node
-// process itself), so on the documented default (plain HTTP, no proxy)
-// this directive made the page's own static assets permanently
-// unloadable: the browser silently upgraded each asset request to
-// `https://` and got `ERR_SSL_PROTOCOL_ERROR` back, since nothing is
-// listening on 443. `null` explicitly removes the directive (helmet's own
-// documented way to drop a default directive) rather than leaving it
-// unset, which would still inherit the default. An admin who DOES
-// terminate TLS at a reverse proxy is unaffected either way -- that proxy
-// serves the page over `https:` to begin with, so there is nothing left to
-// "upgrade".
+// HTTP and optional local HTTPS use different ports on the same host.
+// Keep relative assets on the requested protocol. HSTS covers every port,
+// so omit that header on the native TLS listener only. Leave proxy policy
+// and all other Helmet headers unchanged.
 app.use(
   helmet({
     contentSecurityPolicy: {
@@ -97,6 +79,11 @@ app.use(
     },
   })
 );
+
+app.use((req, res, next) => {
+  if (req.secure) res.removeHeader('Strict-Transport-Security');
+  next();
+});
 
 // The frontend is served from this same origin in production; CORS is only
 // needed when the Vite dev server (5173) talks to the API without the proxy.
@@ -117,6 +104,7 @@ app.use(express.json({ limit: '1mb' }));
 app.use(trackEndpointErrors);
 
 app.use('/api/auth', authRouter);
+app.use('/api/system/https', authenticateToken, localHttps.router());
 app.use('/api/system', systemRouter);
 app.use('/api/config', configRouter);
 app.use('/api/snapshots', snapshotRouter);
@@ -246,6 +234,7 @@ async function start(): Promise<void> {
   // GET /system/backups/download/:name) while still bounding a
   // slow-loris-style hung connection.
   server.setTimeout(2 * 60 * 1000);
+  await localHttps.restore();
 
   // Task 27, Part 2: SIGTERM/SIGINT graceful shutdown. `gracefulShutdown()`
   // itself lives in ./shutdown.ts (see that file for the full ordering
@@ -267,6 +256,7 @@ async function start(): Promise<void> {
   const handleShutdownSignal = (signal: NodeJS.Signals) => {
     if (shuttingDown) return;
     shuttingDown = true;
+    localHttps.shutdown();
     log.info(`Received ${signal}, starting graceful shutdown...`);
     void gracefulShutdown({
       httpServer: server,

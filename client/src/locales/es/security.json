@@ -24,5 +24,22 @@
   "backupDownloaded": "Respaldo descargado correctamente",
   "downloadBackupFailed": "Error al descargar el respaldo",
   "exportFailed": "Error al exportar: {status}",
-  "passwordMismatch": "Las contraseñas nuevas no coinciden."
+  "passwordMismatch": "Las contraseñas nuevas no coinciden.",
+  "https": {
+    "title": "HTTPS local para pruebas",
+    "intro": "Activa el acceso desde la laptop con un certificado autofirmado. Úsalo solo en una red de confianza. HTTP seguirá disponible para NPMplus u otro proxy inverso.",
+    "port": "Puerto HTTPS",
+    "enable": "Activar HTTPS",
+    "disable": "Desactivar HTTPS local",
+    "active": "HTTPS local activo",
+    "trust": "Comprueba la huella con la del registro del servidor antes de confiar en el certificado. Si el navegador bloquea el micrófono, añade el certificado verificado a la lista de confianza de la laptop o usa un proxy con certificado válido.",
+    "expires": "Vence",
+    "download": "Descargar certificado público",
+    "session": "Abre el enlace desde la red local y vuelve a iniciar sesión. Los planos guardados en HTTP se mantienen separados. Si cambió la IP del equipo, desactiva y reactiva HTTPS para actualizar el certificado.",
+    "direct": "Para desactivar este puerto, entra en Seguridad desde HTTP o desde el proxy inverso.",
+    "failure": "No se pudo configurar HTTPS. Comprueba que OpenSSL esté instalado y revisa el registro de Snapcast Manager.",
+    "portBusy": "Ese puerto está en uso. Elige otro.",
+    "failedStart": "No se pudo iniciar HTTPS con el puerto guardado. Prueba otro puerto o desactiva HTTPS local.",
+    "retry": "Reintentar"
+  }
 }

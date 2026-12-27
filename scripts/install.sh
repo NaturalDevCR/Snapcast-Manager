@@ -84,7 +84,7 @@ if [ -n "${SNAPCAST_MANAGER_VERSION:-}" ]; then
     VERSION="$SNAPCAST_MANAGER_VERSION"
 else
     LATEST_RELEASE=$(curl -sL "https://api.github.com/repos/NaturalDevCR/Snapcast-Manager/releases/latest" | grep '"tag_name"' | head -1 | cut -d '"' -f 4)
-    VERSION="${LATEST_RELEASE:-v0.11.0}"
+    VERSION="${LATEST_RELEASE:-v0.11.1}"
 fi
 APP_VERSION="$VERSION"
 
@@ -676,6 +676,7 @@ uninstall_snapmanager() {
         # account that may later be reused for something else.
         $SUDO rm -f /etc/sudoers.d/snapcast-manager
         $SUDO rm -f "$MODULES_LOAD_FILE"
+        $SUDO rm -rf /var/lib/snapcast-manager/https
         $SUDO systemctl daemon-reload
         ui_ok "Service stopped and removed"
 
@@ -827,7 +828,7 @@ print_fresh_intro() {
     echo -e "\nThis sets up Snapcast Manager on this system:"
     echo -e "  - ${BOLD}Snapcast Manager${NC}: the web dashboard and control server"
     echo -e "  - ${BOLD}Node.js${NC}: the runtime for the server, if missing"
-    echo -e "  - ${BOLD}System tools${NC}: curl, ffmpeg, alsa-utils and build-essential, if missing"
+    echo -e "  - ${BOLD}System tools${NC}: curl, openssl, ffmpeg, alsa-utils and build-essential, if missing"
     echo -e "\nSnapserver and Snapclient are ${BOLD}not${NC} installed here. Add them later from the web interface."
 }
 
@@ -1345,6 +1346,7 @@ fi
 ui_step "Checking system requirements"
 PREREQS=()
 if ! command -v curl >/dev/null 2>&1; then PREREQS+=("curl"); fi
+if ! command -v openssl >/dev/null 2>&1; then PREREQS+=("openssl"); fi
 if ! command -v ffmpeg >/dev/null 2>&1; then PREREQS+=("ffmpeg"); fi
 if ! command -v lsb_release >/dev/null 2>&1; then PREREQS+=("lsb-release"); fi
 # aplay, amixer and alsactl: sound card list, test tone and mixer for
@@ -1357,7 +1359,7 @@ if [ ${#PREREQS[@]} -gt 0 ]; then
         run_quiet "Installing ${PREREQS[*]}" install_packages "${PREREQS[@]}"
     fi
 else
-    ui_ok "curl, ffmpeg, lsb-release and alsa-utils found"
+    ui_ok "curl, openssl, ffmpeg, lsb-release and alsa-utils found"
 fi
 
 # Build tools, for native modules like better-sqlite3
@@ -1659,6 +1661,8 @@ if [ "$INSTALL_SERVICE" = true ]; then
              /etc/apt/sources.list.d /usr/share/snapserver/snap-ctrl; do
         $SUDO mkdir -p "$d"
     done
+    # Private TLS state survives application upgrades and stays out of backups.
+    $SUDO install -d -m 0700 -o "$SNAPMANAGER_USER" -g "$SNAPMANAGER_USER" /var/lib/snapcast-manager/https
     if [ ! -e /etc/mpd.conf ]; then
         $SUDO touch /etc/mpd.conf
     fi
