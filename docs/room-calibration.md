@@ -10,6 +10,35 @@ in **Security** on each Manager. Verify both certificates and sign in on
 both HTTPS origins before linking. Set up the room plan on the HTTPS origin
 you will use for measurement.
 
+## Find Managers automatically
+
+Update the Managers to v0.11.3 or later and enable local HTTPS on the
+hosts you want to find. Opening calibration asks the local Manager to
+look for nearby Managers. **Find Managers** repeats the search.
+
+- **Matches Snapcast** means an announcement matches a configured server
+  address or the IP of a connected or authorized output.
+- **Detected** means a Manager replied on the LAN. Select its card to
+  fill the HTTPS address, including any custom port.
+- **Suggested** means only the Snapcast address is known. The wizard
+  suggests HTTPS port 3443. Confirm the address or edit it before use.
+
+A unique match is filled in automatically. Verify the host before signing
+in or granting access. Discovery does not authorize playback or DSP edits.
+For a separate Snapserver and two speaker Managers, first authorize both
+sets of outputs on the server. Then expand **Add outputs from another
+Manager** and choose the subwoofer host. Only IPs of authorized clients
+are shared by the playback window for matching.
+
+Discovery uses IPv4 mDNS on the local network (UDP 5353, service
+`_snapmanager._tcp.local`). Managers with native HTTPS active reply with
+their hostname, local IP, installation mode and HTTPS port. Set
+`SNAPMANAGER_DISCOVERY=0` in the Manager service environment and restart
+it to disable mDNS announcements and browsing on that host. Address
+suggestions from Snapcast still work. For NPMplus, use your HTTPS proxy
+address. If multicast is filtered or the hosts are on separate networks,
+the manual connection fields remain available.
+
 ## Start from a Snapclient-only Manager
 
 The browser captures the microphone and calculates proposals. CamillaDSP on

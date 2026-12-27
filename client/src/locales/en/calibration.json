@@ -132,7 +132,7 @@
   "levelHelp": "A positive value means a louder combined response near the crossover. A negative value means a loss.",
   "serverTitle": "Sweep playback",
   "otherServer": "Snapserver runs on another Manager",
-  "serverHelp": "Sign in to the Snapserver Manager in this browser. Enter its HTTPS address here, connect and authorize outputs in the popup. Keep the popup open. The microphone and plan stay here.",
+  "serverHelp": "Choose the Snapserver Manager or enter its HTTPS address. Sign in to it in this browser and select Connect Snapserver. Authorize outputs in the popup and keep it open.",
   "serverAddress": "Snapserver Manager address",
   "pairServer": "Connect Snapserver",
   "serverReady": "Playback authorized",
@@ -149,7 +149,7 @@
   "unauthorizedZone": "Some selected zones are not authorized. Check Snapclient IDs and reconnect to include all selected outputs.",
   "inactiveDsp": "Enable and unmute CamillaDSP on every selected output.",
   "extraOutputs": "Add outputs from another Manager (optional)",
-  "extraHelp": "To include speakers on another host, link its Manager too. Authorize all selected outputs on the Snapserver Manager.",
+  "extraHelp": "Choose the Manager for the other speakers or enter its HTTPS address. Authorize those outputs on the Snapserver Manager too.",
   "checkInput": "Test microphone",
   "testHelp": "Speak for three seconds during the input test. Speakers stay silent. Use a measurement microphone for filter design.",
   "speak": "Speak near the microphone",
@@ -157,5 +157,12 @@
   "inputSilent": "No signal from the microphone. Check the selected input, mute and gain.",
   "inputUnavailable": "Microphone audio did not start in time. Check permissions and connection or choose a different input.",
   "inputLost": "Microphone capture stopped. Reconnect the microphone and retry.",
-  "wrongRate": "Audio is not at 48 kHz. Check both Manager versions."
+  "wrongRate": "Audio is not at 48 kHz. Check both Manager versions.",
+  "refreshManagers": "Find Managers",
+  "searchingManagers": "Looking for Managers on the LAN…",
+  "discoveredHelp": "Verify the address before connecting. Suggestions assume port 3443. Enter your HTTPS address manually for a reverse proxy.",
+  "noManagers": "No local Manager announcements. Use a suggested address or enter an HTTPS URL. Check that HTTPS is enabled on the other hosts.",
+  "foundManager": "Detected",
+  "knownManager": "Matches Snapcast",
+  "suggestedManager": "Suggested · unconfirmed"
 }

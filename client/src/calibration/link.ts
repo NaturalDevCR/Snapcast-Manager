@@ -12,6 +12,7 @@ export interface SharedOutput {
   name: string;
   clientId: string;
   supportsAlignment?: boolean;
+  ip?: string;
 }
 export interface Change {
   id: string;
@@ -105,7 +106,8 @@ export function useManagerLink(playback = false) {
         )
       )
         return;
-      outputs.value = data.map(({ id, name, clientId, supportsAlignment }) => ({
+      outputs.value = data.map(({ id, name, clientId, supportsAlignment, ip }) => ({
+        ip: playback && typeof ip === 'string' ? ip : undefined,
         id,
         name,
         clientId,

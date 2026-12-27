@@ -132,7 +132,7 @@
   "levelHelp": "Un cambio positivo indica más nivel conjunto en el cruce. Un valor negativo indica una pérdida.",
   "serverTitle": "Reproducción del barrido",
   "otherServer": "Snapserver está en otro Manager",
-  "serverHelp": "Inicia sesión en el Manager de Snapserver en este navegador. Escribe su dirección HTTPS aquí, conecta y autoriza las salidas en la ventana que se abre. Mantén esa ventana abierta. El micrófono y el plano se quedan aquí.",
+  "serverHelp": "Elige el Manager de Snapserver o escribe su dirección HTTPS. Inicia sesión en él desde este navegador y pulsa Conectar Snapserver. Autoriza las salidas en la ventana nueva y mantenla abierta.",
   "serverAddress": "Dirección del Manager de Snapserver",
   "pairServer": "Conectar Snapserver",
   "serverReady": "Reproducción autorizada",
@@ -149,7 +149,7 @@
   "unauthorizedZone": "Falta autorización para alguna zona del plano. Comprueba los ID de Snapclient y vuelve a conectar para incluir todas las salidas elegidas.",
   "inactiveDsp": "Activa CamillaDSP y quita el silencio en todas las zonas elegidas.",
   "extraOutputs": "Añadir salidas de otro Manager (opcional)",
-  "extraHelp": "Para incluir parlantes de otro equipo, conecta también su Manager. Autoriza todas las salidas elegidas en el Manager de Snapserver.",
+  "extraHelp": "Selecciona el Manager de los otros parlantes o escribe su dirección HTTPS. Autoriza también esas salidas en el Manager de Snapserver.",
   "checkInput": "Probar micrófono",
   "testHelp": "Habla durante tres segundos al probar la entrada. Los parlantes no sonarán. Para calcular filtros usa un micrófono de medición.",
   "speak": "Habla cerca del micrófono",
@@ -157,5 +157,12 @@
   "inputSilent": "El micrófono no registró señal. Comprueba la entrada seleccionada, el silencio y la ganancia.",
   "inputUnavailable": "El micrófono no entregó audio a tiempo. Revisa los permisos y la conexión o elige otra entrada.",
   "inputLost": "Se interrumpió la captura del micrófono. Vuelve a conectarlo y repite.",
-  "wrongRate": "El audio recibido no está a 48 kHz. Comprueba las versiones de ambos Managers."
+  "wrongRate": "El audio recibido no está a 48 kHz. Comprueba las versiones de ambos Managers.",
+  "refreshManagers": "Buscar Managers",
+  "searchingManagers": "Buscando Managers en la red local…",
+  "discoveredHelp": "Verifica la dirección antes de conectar. Las sugerencias usan el puerto 3443 sin confirmar. Para un proxy inverso, escribe su dirección HTTPS.",
+  "noManagers": "Sin anuncios locales de Managers. Puedes usar una dirección sugerida o escribir la URL HTTPS. Comprueba que HTTPS esté activo en los otros equipos.",
+  "foundManager": "Detectado",
+  "knownManager": "Coincide con Snapcast",
+  "suggestedManager": "Sugerido · sin confirmar"
 }

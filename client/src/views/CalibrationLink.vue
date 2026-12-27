@@ -16,7 +16,7 @@ const instances = useSnapclientInstancesStore();
 const dsp = useDspStore();
 const available = computed(() => instances.instances.filter((z) => z.dsp?.enabled));
 const playback = ref(false);
-const clients = ref<{ id: string; name: string }[]>([]);
+const clients = ref<{ id: string; name: string; ip?: string }[]>([]);
 let abortSweep: (() => void) | undefined;
 let sessionTimer: number | undefined;
 async function listClients() {
@@ -25,7 +25,11 @@ async function listClients() {
     clients.value = result.status.server.groups.flatMap((g) =>
       g.clients
         .filter((c) => c.connected)
-        .map((c) => ({ id: c.id, name: (c.config.name || c.host.name) + ' · ' + c.id })),
+        .map((c) => ({
+          id: c.id,
+          ip: c.host?.ip,
+          name: (c.config.name || c.host.name) + ' · ' + c.id,
+        })),
     );
     if (!clients.value.length) status.value = label('noClients');
   } catch {
