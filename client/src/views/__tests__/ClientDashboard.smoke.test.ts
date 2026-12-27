@@ -255,3 +255,28 @@ describe('ClientDashboard.vue', () => {
     expect(wrapper.text()).toContain('1 of 8 instances use DSP');
   });
 });
+
+it('refreshes audio outputs after a beta installation from the channel picker', async () => {
+  const fallback = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (url, options) => {
+    if (url === '/api/system/snapcast-channels') {
+      return Response.json({ snapclient: { channel: 'beta' } });
+    }
+    if (url === '/api/system/snapcast-releases/snapclient') {
+      return Response.json({ releases: [{ tag: 'v0.35.0-naturaldevcr.beta.4' }] });
+    }
+    return fallback(url, options);
+  });
+  const wrapper = await mountSmokeTest(ClientDashboard, '/client');
+  const system = useSystemStore();
+  const instances = useSnapclientInstancesStore();
+  vi.spyOn(system, 'updatePackage').mockImplementation(async () => {
+    system.installedPackages.snapclient = true;
+  });
+  const outputs = vi.spyOn(instances, 'fetchOutputs').mockResolvedValue();
+  const reload = vi.spyOn(instances, 'fetchInstances').mockResolvedValue();
+  await wrapper.get('details button').trigger('click');
+  await flushPromises();
+  expect(outputs).toHaveBeenCalled();
+  expect(reload).toHaveBeenCalled();
+});

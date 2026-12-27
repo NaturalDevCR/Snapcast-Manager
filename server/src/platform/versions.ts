@@ -1,6 +1,6 @@
 // Comparing package versions across the formats they arrive in. The same
 // release reads `26.1.2` from a binary's --version, `v26.1.2` from a GitHub
-// tag, and `7:7.1.5-0+deb13u1` or `0.35.0.naturaldevcr.beta.6-1` from dpkg.
+// tag, and `7:7.1.5-0+deb13u1` or `0.35.0~naturaldevcr.beta.6-1` from dpkg.
 
 /**
  * Reduces any of those formats to `<numbers>[-<prerelease>]`, or null when
@@ -12,7 +12,7 @@ export function canonicalVersion(raw: string | null | undefined): string | null 
     .replace(/^v/i, '')
     .replace(/^\d+:/, '') // Debian epoch
     .replace(/-\d[\w.+~]*$/, '') // Debian revision; prereleases start with a letter
-    .replace('.naturaldevcr.', '-naturaldevcr.'); // .deb form of the beta tag
+    .replace(/[.~]naturaldevcr\./, '-naturaldevcr.'); // filename vs. dpkg Version field
   return /^\d+(\.\d+)+(?:[-+][\w.+-]*)?$/.test(version) ? version : null;
 }
 

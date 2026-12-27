@@ -43,3 +43,8 @@ test('isNewerVersion() is false when either side is unknown', () => {
   assert.equal(isNewerVersion('unknown', '1.0.0'), false);
   assert.equal(isNewerVersion('v1.0.0', 'unknown'), false);
 });
+
+test('Debian beta versions use a tilde inside the package and a dot in the file name', () => {
+  assert.equal(canonicalVersion('0.35.0~naturaldevcr.beta.4-1'), '0.35.0-naturaldevcr.beta.4');
+  assert.equal(isNewerVersion('v0.35.0', '0.35.0~naturaldevcr.beta.4-1'), true);
+});

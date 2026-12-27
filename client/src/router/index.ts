@@ -1,19 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import Dashboard from '../views/Dashboard.vue'
-import ClientDashboard from '../views/ClientDashboard.vue'
-import AlsaMixer from '../views/AlsaMixer.vue'
 import Login from '../views/Login.vue'
-import ServerConfig from '../views/ServerConfig.vue'
-import Security from '../views/Security.vue'
 import Setup from '../views/Setup.vue'
-import Logs from '../views/Logs.vue'
-import Watchdogs from '../views/Watchdogs.vue'
-import Diagnostics from '../views/Diagnostics.vue'
-import Routing from '../views/Routing.vue'
-import Tools from '../views/Tools.vue'
-import PipeSources from '../views/PipeSources.vue'
-import Onboarding from '../views/Onboarding.vue'
-import UiKit from '../views/dev/UiKit.vue'
 
 import { fetchApi } from '../utils/api'
 import { useSystemStore } from '../stores/system'
@@ -35,31 +22,31 @@ const router = createRouter({
     {
       path: '/',
       name: 'dashboard',
-      component: Dashboard,
+      component: () => import('../views/Dashboard.vue'),
       meta: { requiresAuth: true }
     },
     {
       path: '/server',
       name: 'server-config',
-      component: ServerConfig,
+      component: () => import('../views/ServerConfig.vue'),
       meta: { requiresAuth: true }
     },
     {
       path: '/security',
       name: 'security',
-      component: Security,
+      component: () => import('../views/Security.vue'),
       meta: { requiresAuth: true }
     },
     {
       path: '/watchdogs',
       name: 'watchdogs',
-      component: Watchdogs,
+      component: () => import('../views/Watchdogs.vue'),
       meta: { requiresAuth: true }
     },
     {
       path: '/logs',
       name: 'logs',
-      component: Logs,
+      component: () => import('../views/Logs.vue'),
       meta: { requiresAuth: true }
     },
     {
@@ -68,19 +55,19 @@ const router = createRouter({
       // guard shape as /watchdogs/-tools -- no special guard beyond that.
       path: '/diagnostics',
       name: 'diagnostics',
-      component: Diagnostics,
+      component: () => import('../views/Diagnostics.vue'),
       meta: { requiresAuth: true }
     },
     {
       path: '/routing',
       name: 'routing',
-      component: Routing,
+      component: () => import('../views/Routing.vue'),
       meta: { requiresAuth: true }
     },
     {
       path: '/client',
       name: 'client-dashboard',
-      component: ClientDashboard,
+      component: () => import('../views/ClientDashboard.vue'),
       meta: { requiresAuth: true }
     },
     {
@@ -88,7 +75,7 @@ const router = createRouter({
       // Under /client so client-only installs keep it (utils/clientMode.ts).
       path: '/client/mixer',
       name: 'alsa-mixer',
-      component: AlsaMixer,
+      component: () => import('../views/AlsaMixer.vue'),
       meta: { requiresAuth: true }
     },
     {
@@ -100,13 +87,13 @@ const router = createRouter({
     {
       path: '/tools',
       name: 'tools',
-      component: Tools,
+      component: () => import('../views/Tools.vue'),
       meta: { requiresAuth: true }
     },
     {
       path: '/pipe-sources',
       name: 'pipe-sources',
-      component: PipeSources,
+      component: () => import('../views/PipeSources.vue'),
       meta: { requiresAuth: true }
     },
     {
@@ -116,7 +103,7 @@ const router = createRouter({
     {
       path: '/onboarding',
       name: 'onboarding',
-      component: Onboarding,
+      component: () => import('../views/Onboarding.vue'),
       meta: { requiresAuth: true }
     },
     {
@@ -126,7 +113,7 @@ const router = createRouter({
       // directly. See client/src/views/dev/UiKit.vue for details.
       path: '/dev/ui-kit',
       name: 'dev-ui-kit',
-      component: UiKit,
+      component: () => import('../views/dev/UiKit.vue'),
     },
 
   ]

@@ -66,7 +66,7 @@ function aptGet(args: string[], sudo: boolean, opts?: RunOptions) {
 }
 
 export async function update(): Promise<void> {
-  await aptGet(['update'], needsSudo());
+  await aptGet(['update'], needsSudo(), { timeoutMs: INSTALL_TIMEOUT_MS });
 }
 
 /**
@@ -141,8 +141,8 @@ export async function remove(packages: string[]): Promise<void> {
 }
 
 /**
- * `dpkg -s <pkg>`, true on a zero exit (installed), false when `dpkg`
- * actually ran and exited non-zero (not installed / unknown package). This
+ * `dpkg -s <pkg>`, a zero exit only means dpkg knows the package.
+ * Check the status too, since even removed packages can retain config files. This
  * is a read, so unlike the four mutating functions above it is NEVER
  * sudo-prefixed, regardless of `needsSudo()` -- mirrors the
  * `activeState()`/`control()` split in `platform/systemd.ts`.
@@ -170,8 +170,8 @@ export async function remove(packages: string[]): Promise<void> {
 export async function isInstalled(pkg: string): Promise<boolean> {
   assertValidPackageName(pkg);
   try {
-    await run('dpkg', ['-s', pkg]);
-    return true;
+    const { stdout } = await run('dpkg', ['-s', pkg]);
+    return /^Status: \S+ ok installed$/m.test(stdout);
   } catch (err) {
     if (err instanceof ExecError && err.exitCode !== null) {
       return false;

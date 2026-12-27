@@ -114,6 +114,7 @@ const log = logger.child({ component: 'system' });
 export class SystemService {
   private distroCodename: string | null = null;
   private releaseCache: Record<string, { timestamp: number, data: any }> = {};
+  private pendingReleases = new Map<string, Promise<{ tag_name: string; assets: unknown[] }>>();
   private readonly CACHE_TTL = 60 * 60 * 1000; // 1 hour
 
   // Installed packages and versions only change through install/update actions,
@@ -121,7 +122,10 @@ export class SystemService {
   private pkgCache: { timestamp: number; installed: any; versions: any; available: any; updates: any } | null = null;
   private readonly PKG_CACHE_TTL = 5 * 60 * 1000; // 5 minutes
 
+  private packageGeneration = 0;
+
   invalidatePackageCache(): void {
+    this.packageGeneration++;
     this.pkgCache = null;
   }
 
@@ -637,88 +641,88 @@ export class SystemService {
     return msg;
   }
 
-  /**
-   * `lsb_release -cs` first (now a plain argv `run()` -- no shell, no
-   * `2>/dev/null`; `run()`'s stderr is simply never looked at here, which is
-   * the same effect), falling back to parsing `/etc/os-release` directly.
-   * The fallback used to be a `grep VERSION_CODENAME /etc/os-release | cut
-   * -d= -f2` shell pipe -- Task 11 already established the "read the file
-   * with fs.promises.readFile(), extract the field with a regex" pattern
-   * for this exact file (see installMympd()'s ID=/VERSION_ID= parsing
-   * above); this reuses that same pattern for VERSION_CODENAME= (Task 12).
-   */
-  private async getDistroCodename(): Promise<string> {
+  private async getDistroCodename(fallback = 'bookworm'): Promise<string> {
+    if (this.distroCodename) return this.distroCodename;
+
+    const codename = (raw = '') => {
+      const value = raw.trim().toLowerCase();
+      return /^[a-z][a-z0-9-]*$/.test(value) && value !== 'unknown' ? value : '';
+    };
+    try {
+      const { stdout } = await run('lsb_release', ['-cs']);
+      this.distroCodename = codename(stdout);
+    } catch { /* Minimal Debian images often omit lsb-release. */ }
     if (this.distroCodename) return this.distroCodename;
 
     try {
-      const { stdout } = await run('lsb_release', ['-cs']);
-      const codename = stdout.trim();
-      if (codename) {
-        this.distroCodename = codename;
-        return codename;
-      }
-    } catch (e) {}
-
-    try {
       const osRelease = await fs.promises.readFile('/etc/os-release', 'utf-8');
-      const codename = (osRelease.match(/^VERSION_CODENAME=(.*)$/m)?.[1] || '').replace(/"/g, '').trim();
-      if (codename) {
-        this.distroCodename = codename;
-        return codename;
+      this.distroCodename = codename(osRelease.match(/^VERSION_CODENAME=["']?([^"'\s]+)/m)?.[1]);
+      if (!this.distroCodename && /^ID=["']?(debian|raspbian)["']?$/m.test(osRelease)) {
+        const major = osRelease.match(/^VERSION_ID=["']?(\d+)/m)?.[1];
+        if (major === '12') this.distroCodename = 'bookworm';
+        if (major === '13') this.distroCodename = 'trixie';
       }
-    } catch (e) {}
+    } catch { /* Preserve the caller's fallback if the OS is unidentified. */ }
+    return this.distroCodename || fallback;
+  }
 
-    // Ultimate fallback for many debian-based systems if detection fails
-    return 'bookworm';
+  private async snapcastPackageState(pkg: SnapcastPackage) {
+    const { stdout } = await run('dpkg-query', ['-W', '-f=${db:Status-Status} ${Version}', pkg]);
+    const [status, version] = stdout.trim().split(/\s+/);
+    return { status, version };
   }
 
   async getSnapcastPackageVersion(pkg: SnapcastPackage): Promise<string> {
     try {
-      const { stdout } = await run('dpkg-query', ['-W', '-f=${Version}', pkg]);
-      return stdout.trim() || 'unknown';
+      const { status, version } = await this.snapcastPackageState(pkg);
+      return status === 'installed' && version ? version : 'unknown';
     } catch { return 'unknown'; }
   }
 
-  async getSnapcastReleases(pkg: SnapcastPackage) {
+  // The newest release may only ship x86 packages. Use exactly the same
+  // compatibility and integrity checks for the picker, updates and installs.
+  private async betaPackages(pkg: SnapcastPackage) {
     const { stdout } = await run('dpkg', ['--print-architecture']);
     const arch = stdout.trim();
-    const distro = await this.getDistroCodename();
+    const distro = await this.getDistroCodename('unknown');
     const releases = await fetchBetaReleases();
-    return releases.flatMap(release => {
+    const compatible = releases.flatMap(release => {
       try {
-        selectBetaAsset(release, pkg, arch, distro);
-        return [{ tag: release.tag_name, name: release.name, notes: release.body || '', url: release.html_url }];
+        return [{ release, asset: selectBetaAsset(release, pkg, arch, distro) }];
       } catch { return []; }
     });
+    return { arch, distro, latestTag: releases[0]?.tag_name, compatible };
   }
 
-  private async getSnapcastRelease(pkg: SnapcastPackage): Promise<any> {
+  async getSnapcastReleases(pkg: SnapcastPackage) {
+    const { compatible, ...platform } = await this.betaPackages(pkg);
+    return {
+      ...platform,
+      releases: compatible.map(({ release }) => ({
+        tag: release.tag_name, name: release.name, notes: release.body || '', url: release.html_url,
+      })),
+    };
+  }
+
+  private async selectedBeta(pkg: SnapcastPackage) {
     const selection = (await readChannels())[pkg];
-    if (selection.channel === 'official') return this.getLatestGitHubRelease('badaix', 'snapcast');
-    const releases = await fetchBetaReleases();
-    let release;
-    if (selection.tag) release = releases.find(r => r.tag_name === selection.tag);
-    else {
-      const { stdout } = await run('dpkg', ['--print-architecture']);
-      const distro = await this.getDistroCodename();
-      release = releases.find(r => {
-        try { selectBetaAsset(r, pkg, stdout.trim(), distro); return true; }
-        catch { return false; }
-      });
+    if (selection.channel === 'official') return null;
+    const { compatible, arch, distro } = await this.betaPackages(pkg);
+    const selected = selection.tag
+      ? compatible.find(({ release }) => release.tag_name === selection.tag)
+      : compatible[0];
+    if (!selected) {
+      throw new Error(`No compatible ${pkg} beta ${selection.tag ?? 'release'} for ${arch}/${distro}. Check the installation channel.`);
     }
-    if (!release) throw new Error('No published beta release available for the selected version');
-    return release;
+    return selected;
   }
 
   private async installSelectedBeta(pkg: SnapcastPackage, clean: boolean): Promise<string | null> {
-    if ((await readChannels())[pkg].channel !== 'beta') return null;
-    const release = await this.getSnapcastRelease(pkg);
-    const { stdout } = await run('dpkg', ['--print-architecture']);
-    const asset = selectBetaAsset(release, pkg, stdout.trim(), await this.getDistroCodename());
+    const selected = await this.selectedBeta(pkg);
+    if (!selected) return null;
+    const { release, asset } = selected;
     jobService.log(`Installing ${pkg} beta ${release.tag_name} from NaturalDevCR/snapcast`);
-    const result = await this.executeDebUpdate(asset.browser_download_url, asset.name, clean, pkg, asset.size, asset.digest);
-    if (pkg === 'snapclient') await this.postSnapclientInstall();
-    return result;
+    return this.executeDebUpdate(asset.browser_download_url, asset.name, clean, pkg, asset.size, asset.digest, release.tag_name);
   }
 
   private async updateSnapserverFromGitHub(clean: boolean = false): Promise<string> {
@@ -794,28 +798,27 @@ export class SystemService {
       if (!fallbackAsset) {
         throw new Error(`Could not find a snapclient .deb asset for architecture ${archTrimmed} (Distro: ${codename}) in Snapcast release ${release.tag_name}`);
       }
-      const result = await this.executeDebUpdate(fallbackAsset.browser_download_url, fallbackAsset.name, clean, 'snapclient', fallbackAsset.size, fallbackAsset.digest);
-      await this.postSnapclientInstall();
-      return result;
+      return this.executeDebUpdate(fallbackAsset.browser_download_url, fallbackAsset.name, clean, 'snapclient', fallbackAsset.size, fallbackAsset.digest);
     }
 
-    const result = await this.executeDebUpdate(asset.browser_download_url, asset.name, clean, 'snapclient', asset.size, asset.digest);
-    await this.postSnapclientInstall();
-    return result;
+    return this.executeDebUpdate(asset.browser_download_url, asset.name, clean, 'snapclient', asset.size, asset.digest);
   }
 
   private async postSnapclientInstall(): Promise<void> {
-    // Stop and disable the default package service — we manage our own instances
-    await systemdControl('snapclient.service', 'stop').catch(() => {});
-    await systemdControl('snapclient.service', 'disable').catch(() => {});
-    // Disable the default package service; we manage per-instance services ourselves
+    // postInstallSetup stops and disables the package unit. Starting it
+    // first would compete with the managed outputs for the audio device.
     await snapclientInstanceService.postInstallSetup();
+    const failed: string[] = [];
     for (const instance of await snapclientInstanceService.listInstances()) {
-      if (instance.status === 'active') {
-        jobService.log(`Restarting snapclient instance ${instance.name} with the installed version...`);
+      if (instance.status !== 'active') continue;
+      jobService.log(`Restarting snapclient instance ${instance.name} with the installed version...`);
+      try {
         await snapclientInstanceService.controlInstance(instance.id, 'restart');
+      } catch {
+        failed.push(instance.name);
       }
     }
+    if (failed.length) throw new Error(`Snapclient installed, but could not restart: ${failed.join(', ')}`);
   }
 
   /**
@@ -842,11 +845,11 @@ export class SystemService {
    *   direct tests). `env` is only used on this branch.
    */
   private async aptGetInstallFix(): Promise<void> {
-    const fixArgs = ['install', '-f', '-y', '-o', 'Dpkg::Options::=--force-confdef', '-o', 'Dpkg::Options::=--force-confold'];
+    const fixArgs = ['install', '-f', '-y', '--no-remove', '-o', 'Dpkg::Options::=--force-confdef', '-o', 'Dpkg::Options::=--force-confold'];
     if (needsSudo()) {
-      await run('sudo', ['DEBIAN_FRONTEND=noninteractive', 'apt-get', ...fixArgs]);
+      await run('sudo', ['DEBIAN_FRONTEND=noninteractive', 'apt-get', ...fixArgs], { timeoutMs: 600_000 });
     } else {
-      await run('apt-get', fixArgs, { env: { DEBIAN_FRONTEND: 'noninteractive' } });
+      await run('apt-get', fixArgs, { timeoutMs: 600_000, env: { DEBIAN_FRONTEND: 'noninteractive' } });
     }
   }
 
@@ -898,40 +901,21 @@ export class SystemService {
     }
   }
 
-  /**
-   * The core `.deb` download+install pipeline shared by
-   * `updateSnapserverFromGitHub()`/`updateSnapclientFromGitHub()`. Formerly
-   * a single giant `&&`-chained shell command string executed via
-   * `runCommand()`/`exec()`; broken here into individual `platform`-layer
-   * calls in the exact same order, with the exact same failure-tolerance
-   * (`.catch(() => {})` where the original had `|| true`) -- see
-   * docs/superpowers/sdd/task-12-brief.md section 3 for the full mapping.
-   *
-   * The downloaded `.deb` now lives in a fresh, unpredictable
-   * `fs.mkdtemp()` directory instead of the original's fixed, predictable
-   * `/tmp/${fileName}` path -- closing the same symlink-race class of issue
-   * design-spec finding #5 already closed for privileged file writes
-   * (`platform/files.ts`'s `installPrivilegedFile()`).
-   */
-  private async executeDebUpdate(downloadUrl: string, fileName: string, clean: boolean = false, pkg: 'snapserver' | 'snapclient' = 'snapserver', expectedSize?: number, expectedDigest?: string): Promise<string> {
+  /** Validate the downloaded package before a clean install touches existing files. */
+  private async inspectDeb(file: string, pkg: SnapcastPackage, tag?: string): Promise<string> {
+    const { stdout } = await run('dpkg-deb', ['-f', file, 'Package', 'Version']);
+    const name = stdout.match(/^Package: (\S+)$/m)?.[1];
+    const version = stdout.match(/^Version: (\S+)$/m)?.[1];
+    if (name !== pkg || !version || (tag && canonicalVersion(version) !== canonicalVersion(tag))) {
+      throw new Error(`Invalid download: expected ${pkg} ${tag ?? 'package'}, got ${name} ${version}`);
+    }
+    return version;
+  }
+
+  private async executeDebUpdate(downloadUrl: string, fileName: string, clean: boolean = false, pkg: SnapcastPackage = 'snapserver', expectedSize?: number, expectedDigest?: string, tag?: string): Promise<string> {
     log.info(`Downloading ${pkg} from ${downloadUrl}... (Clean: ${clean})`);
 
-    if (clean) {
-      jobService.log(`Cleaning up existing ${pkg} installation...`);
-      if (pkg === 'snapclient') {
-        await systemdControl('snapclient.service', 'stop').catch(() => {});
-        await this.runPrivileged(['dpkg', '--purge', 'snapclient']).catch(() => {});
-        await this.runPrivileged(['rm', '-f', '/etc/default/snapclient']);
-      } else {
-        await systemdControl('snapserver.service', 'stop').catch(() => {});
-        await this.runPrivileged(['dpkg', '--purge', 'snapserver']).catch(() => {});
-        await this.runPrivileged(['rm', '-rf', '/etc/snapserver.conf', '/etc/snapserver.conf.base', '/etc/snapserver.conf.d', '/var/lib/snapserver']);
-      }
-    }
-
-    jobService.log('Updating package lists...');
-    await apt.update();
-
+    if (path.basename(fileName) !== fileName || !fileName.endsWith('.deb')) throw new Error('Invalid package filename');
     const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'snapmanager-deb-'));
     try {
       const debFile = path.join(tmpDir, fileName);
@@ -941,19 +925,36 @@ export class SystemService {
       jobService.log('Verifying downloaded file...');
       await this.verifyDownloadedAsset(debFile, expectedSize, expectedDigest);
 
+      const version = await this.inspectDeb(debFile, pkg, tag);
+      jobService.log('Updating package lists...');
+      await apt.update();
+
+      if (clean) {
+        jobService.log(`Cleaning up existing ${pkg} installation...`);
+        if (pkg === 'snapclient') {
+          await systemdControl('snapclient.service', 'stop').catch(() => {});
+          await this.runPrivileged(['dpkg', '--purge', 'snapclient']).catch(() => {});
+          await this.runPrivileged(['rm', '-f', '/etc/default/snapclient']);
+        } else {
+          await systemdControl('snapserver.service', 'stop').catch(() => {});
+          await this.runPrivileged(['dpkg', '--purge', 'snapserver']).catch(() => {});
+          await this.runPrivileged(['rm', '-rf', '/etc/snapserver.conf', '/etc/snapserver.conf.base', '/etc/snapserver.conf.d', '/var/lib/snapserver']);
+        }
+      }
+
       jobService.log(`Installing ${fileName}...`);
       try {
         await this.runPrivileged(['dpkg', '-i', '--force-confdef', '--force-confold', debFile], { timeoutMs: 5 * 60 * 1000 });
       } catch (err) {
-        // Original shell `||` fallback: dpkg -i can exit non-zero purely
-        // because of missing dependencies, which `apt-get install -f`
-        // resolves. Translated to a real try/catch, exactly matching the
-        // original's "any real failure of THIS step, including the
-        // fallback itself, aborts the whole update" semantic (nothing
-        // here is swallowed).
-        jobService.log('dpkg reported missing dependencies, resolving via apt-get install -f...');
+        // Only repair dependencies when dpkg actually unpacked this build.
+        // An unrelated failure (e.g. a lock) must not become a no-op success.
+        const state = await this.snapcastPackageState(pkg).catch(() => null);
+        if (state?.status !== 'unpacked' || state.version !== version) throw err;
+        jobService.log('Resolving missing dependencies via apt-get install -f...');
         await this.aptGetInstallFix();
       }
+      const installed = await this.getSnapcastPackageVersion(pkg);
+      if (installed !== version) throw new Error(`Installation failed: expected ${pkg} ${version}, got ${installed}`);
     } finally {
       await fs.promises.rm(tmpDir, { recursive: true, force: true });
     }
@@ -961,7 +962,7 @@ export class SystemService {
     jobService.log('Running post-install steps...');
     if (pkg === 'snapclient') {
       await systemdDaemonReload();
-      await systemdControl('snapclient.service', 'restart');
+      await this.postSnapclientInstall();
     } else {
       await this.runPrivileged(['mkdir', '-p', '/var/lib/snapserver']);
       await this.runPrivileged(['chown', '-R', 'snapserver:snapserver', '/var/lib/snapserver']);
@@ -1145,6 +1146,11 @@ export class SystemService {
 
   async getPackageVersion(pkg: PackageName): Promise<string> {
     try {
+      if (pkg === 'snapclient' || pkg === 'snapserver') {
+        // The binary prints only the base version for beta builds.
+        const version = canonicalVersion(await this.getSnapcastPackageVersion(pkg));
+        if (version?.includes('-naturaldevcr.')) return `v${version}`;
+      }
       let output = '';
       switch (pkg) {
         case 'snapserver':
@@ -1200,7 +1206,7 @@ export class SystemService {
       }
 
       if (pkg === 'snapserver' || pkg === 'snapclient') {
-        const release = await this.getSnapcastRelease(pkg);
+        const release = (await this.selectedBeta(pkg))?.release ?? await this.getLatestGitHubRelease('badaix', 'snapcast');
         return release.tag_name;
       }
 
@@ -1286,22 +1292,31 @@ export class SystemService {
       return this.releaseCache[cacheKey].data;
     }
 
-    const apiUrl = `https://api.github.com/repos/${owner}/${repo}/releases/latest`;
-    // Native fetch() (Node 22 builtin) instead of shelling out to `curl` --
-    // eliminates both the shell-out and the dependency on `curl` being
-    // installed, for what's just an HTTP GET (Task 11). Mirrors
-    // server/src/utils/snapcastRpc.ts's existing native-fetch() usage in
-    // this codebase.
+    // Both packages use the same release. Share an in-flight lookup rather
+    // than spending the GitHub request quota twice on each cold dashboard.
+    const pending = this.pendingReleases.get(cacheKey);
+    if (pending) return pending;
+    const request = this.fetchLatestRelease(cacheKey);
+    this.pendingReleases.set(cacheKey, request);
+    try {
+      return await request;
+    } finally {
+      this.pendingReleases.delete(cacheKey);
+    }
+  }
+
+  private async fetchLatestRelease(cacheKey: string) {
+    const apiUrl = `https://api.github.com/repos/${cacheKey}/releases/latest`;
     const response = await fetch(apiUrl, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
     if (!response.ok) {
       throw new Error(`GitHub API returned ${response.status} for ${apiUrl}`);
     }
     const release = await response.json();
     if (!release.tag_name) {
-      throw new Error(`Invalid response from GitHub API for ${owner}/${repo}`);
+      throw new Error(`Invalid response from GitHub API for ${cacheKey}`);
     }
 
-    this.releaseCache[cacheKey] = { timestamp: now, data: release };
+    this.releaseCache[cacheKey] = { timestamp: Date.now(), data: release };
     return release;
   }
 
@@ -1318,6 +1333,7 @@ export class SystemService {
       : null;
 
     if (!pkgData) {
+      const generation = this.packageGeneration;
       const [installedResults, versionResults, availableResults] = await Promise.all([
         Promise.all(packages.map(pkg => this.isInstalled(pkg).then(res => ({ pkg, val: res })))),
         Promise.all(packages.map(pkg => this.getPackageVersion(pkg).then(res => ({ pkg, val: res })))),
@@ -1334,7 +1350,8 @@ export class SystemService {
         available: Object.fromEntries(availableResults.map(r => [r.pkg, r.val])),
         updates: Object.fromEntries(updateResults.map(r => [r.pkg, r.val])),
       };
-      this.pkgCache = pkgData;
+      // A channel change or an installation can finish while the requests are in flight.
+      if (generation === this.packageGeneration) this.pkgCache = pkgData;
     }
 
     const statusResults = await statusPromise;

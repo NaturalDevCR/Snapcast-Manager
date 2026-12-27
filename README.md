@@ -124,6 +124,19 @@ whichever port you chose) — the Setup Wizard will greet you on first run.
 - `curl`, `ffmpeg`, `alsa-utils`, and `build-essential` are installed automatically if missing (`build-essential` builds the `better-sqlite3` native module; `alsa-utils` gives snapclient instances `aplay`, `amixer` and `alsamixer`).
 - Snapserver/Snapclient themselves are **not** installed by the script — install them afterward from the web UI.
 
+### Installing a Snapclient beta
+
+Open **Snapclient → Release channel** in the client dashboard, select
+**NaturalDevCR beta**, then choose **Latest compatible beta** or a specific
+build. Check the displayed version and click **Install beta**. The manager
+keeps the configuration and restarts active outputs. Playback may pause briefly.
+
+The list only includes verified release assets for the device's Debian
+architecture and distribution. The newest release may only support some
+architectures. If a pinned version disappears, select another compatible
+build. To return to stable, select **Official Snapcast** and click
+**Install official version**.
+
 ---
 
 ## 🛠 Local Development
