@@ -1474,6 +1474,15 @@ Package/service management, jobs, backups. Long-running operations
 (install/update/uninstall/update-node/install-snap-ctrl) return a `202`
 with a `jobId`; the client polls `GET /api/system/jobs/:id`.
 
+### `GET /api/system/managers` — AUTH
+
+Runs a short IPv4 mDNS lookup for Snapcast Managers with native HTTPS
+enabled. Returns `available` (local discovery socket ready and a private
+interface present), `local` (local addresses), `managers` (name, IP,
+HTTPS port and mode) and `clients` (connected client addresses if the
+local Snapserver cache is available). Results are untrusted suggestions.
+The endpoint neither makes HTTP requests to peers nor grants access.
+
 ### `GET /api/system/https` and `PUT /api/system/https` — AUTH
 
 The local HTTPS controller in `server/src/localHttps.ts` returns `enabled`,

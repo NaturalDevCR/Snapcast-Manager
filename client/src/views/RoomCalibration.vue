@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
+import type { ManagerDirectory } from '@shared/managerDiscovery';
+import ManagerChoices from '../calibration/ManagerChoices.vue';
+import { choices, recommendation } from '../calibration/discovery';
 import LocalHttps from '../components/LocalHttps.vue';
 import Layout from '../components/Layout.vue';
 import Card from '../components/Card.vue';
@@ -217,7 +220,54 @@ watch(outputs, (current, previous) => {
     error.value = label('linkLost');
   }
 });
-onMounted(() => instances.fetchInstances());
+const directory = ref<ManagerDirectory>({ available: false, local: [], managers: [], clients: [] });
+const searching = ref(false);
+const serverOptions = computed(() =>
+  choices(
+    directory.value,
+    instances.instances.map((i) => i.host || ''),
+    true,
+    location.hostname,
+  ),
+);
+const outputOptions = computed(() => {
+  const ips = [
+    ...directory.value.clients,
+    ...authorized.value.flatMap((client) => (client.ip ? [client.ip] : [])),
+  ];
+  return choices(directory.value, ips, false, location.hostname);
+});
+function suggest(
+  target: typeof address,
+  activeOrigin: typeof origin,
+  options: typeof serverOptions,
+) {
+  let previous = '';
+  watch(options, (items) => {
+    if (activeOrigin.value || busy.value || (target.value && target.value !== previous)) return;
+    previous = recommendation(items);
+    target.value = previous;
+  });
+}
+suggest(serverAddress, serverOrigin, serverOptions);
+suggest(address, origin, outputOptions);
+async function refreshManagers() {
+  if (searching.value) return;
+  searching.value = true;
+  try {
+    const data = await fetchApi<ManagerDirectory>('/system/managers');
+    if (Array.isArray(data.managers) && Array.isArray(data.local) && Array.isArray(data.clients))
+      directory.value = data;
+  } catch {
+    directory.value = { available: false, local: [], managers: [], clients: [] };
+  } finally {
+    searching.value = false;
+  }
+}
+onMounted(() => {
+  void instances.fetchInstances();
+  void refreshManagers();
+});
 onBeforeUnmount(() => {
   controller?.abort();
   lastSeat = '';
@@ -458,13 +508,40 @@ function line(values: number[]) {
       </PageHeader>
       <LocalHttps v-if="needsHttps" />
       <Card :title="label('serverTitle')">
+        <template #action
+          ><Button
+            variant="secondary"
+            size="sm"
+            :disabled="busy"
+            :loading="searching"
+            @click="refreshManagers"
+            >{{ label('refreshManagers') }}</Button
+          ></template
+        >
         <div class="space-y-3">
+          <p role="status" class="text-xs text-text-muted">
+            {{
+              label(
+                searching
+                  ? 'searchingManagers'
+                  : directory.managers.length
+                    ? 'discoveredHelp'
+                    : 'noManagers',
+              )
+            }}
+          </p>
           <label class="flex items-center gap-2">
             <input type="checkbox" v-model="useServer" :disabled="busy || !!serverOrigin" />
             {{ label('otherServer') }}
           </label>
           <template v-if="useServer">
             <p class="text-text-muted">{{ label('serverHelp') }}</p>
+            <ManagerChoices
+              v-if="!serverOrigin"
+              v-model="serverAddress"
+              :items="serverOptions"
+              :disabled="busy"
+            />
             <div class="flex flex-wrap items-center gap-3">
               <template v-if="!serverOrigin">
                 <input
@@ -501,9 +578,11 @@ function line(values: number[]) {
       </Card>
       <details class="rounded-xl border border-line bg-brand-surface p-4">
         <summary class="cursor-pointer font-semibold">
-          {{ label(useServer ? 'extraOutputs' : 'link') }} {{ origin ? ' · ' + origin : '' }}
+          {{ label(useServer ? 'extraOutputs' : 'link') }}
+          {{ origin ? ' · ' + origin : outputOptions.length ? ' · ' + outputOptions.length : '' }}
         </summary>
         <p class="my-3 text-text-muted">{{ label(useServer ? 'extraHelp' : 'linkHelp') }}</p>
+        <ManagerChoices v-if="!origin" v-model="address" :items="outputOptions" :disabled="busy" />
         <div class="flex flex-wrap items-center gap-3">
           <template v-if="!origin">
             <input

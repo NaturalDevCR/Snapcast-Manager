@@ -5,6 +5,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import path from 'path';
 import authRouter, { authenticateToken } from './auth';
+import { ManagerDiscovery, lanIp } from './managerDiscovery';
 import { LocalHttps } from './localHttps';
 import systemRouter, { backupScheduleService } from './routes/system';
 import configRouter from './routes/config';
@@ -34,6 +35,8 @@ const log = logger.child({ component: 'index' });
 
 const app = express();
 const localHttps = new LocalHttps(app);
+const mode = process.env.SNAPCAST_MODE;
+const discovery = new ManagerDiscovery(() => localHttps.status(), mode === 'client' || mode === 'server' ? mode : 'both');
 const PORT = process.env.PORT || 3000;
 
 // Task 27, Part 2: hard bound on the graceful-shutdown sequence (see
@@ -105,6 +108,12 @@ app.use(trackEndpointErrors);
 
 app.use('/api/auth', authRouter);
 app.use('/api/system/https', authenticateToken, localHttps.router());
+app.get('/api/system/managers', authenticateToken, async (_req, res) => {
+  const directory = await discovery.list();
+  const groups = snapcastLive.getCachedStatus()?.server.groups ?? [];
+  const clients = groups.flatMap(group => group.clients.filter(c => c.connected && lanIp(c.host.ip)).map(c => c.host.ip));
+  res.set('Cache-Control', 'no-store').json({ ...directory, clients: [...new Set(clients)] });
+});
 app.use('/api/system', systemRouter);
 app.use('/api/config', configRouter);
 app.use('/api/snapshots', snapshotRouter);
@@ -235,6 +244,7 @@ async function start(): Promise<void> {
   // slow-loris-style hung connection.
   server.setTimeout(2 * 60 * 1000);
   await localHttps.restore();
+  discovery.start();
 
   // Task 27, Part 2: SIGTERM/SIGINT graceful shutdown. `gracefulShutdown()`
   // itself lives in ./shutdown.ts (see that file for the full ordering
@@ -256,6 +266,7 @@ async function start(): Promise<void> {
   const handleShutdownSignal = (signal: NodeJS.Signals) => {
     if (shuttingDown) return;
     shuttingDown = true;
+    discovery.stop();
     localHttps.shutdown();
     log.info(`Received ${signal}, starting graceful shutdown...`);
     void gracefulShutdown({

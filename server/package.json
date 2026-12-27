@@ -1,6 +1,6 @@
 {
   "name": "snapcast-manager-server",
-  "version": "0.11.2",
+  "version": "0.11.3",
   "description": "Backend API for Snapcast Manager",
   "main": "dist/index.js",
   "scripts": {
@@ -25,6 +25,7 @@
     "helmet": "^8.3.0",
     "ini": "^6.0.0",
     "jsonwebtoken": "^9.0.3",
+    "multicast-dns": "^7.2.5",
     "pino": "^10.4.0",
     "ws": "^8.23.1",
     "zod": "^4.6.7"
@@ -36,6 +37,7 @@
     "@types/express": "^5.0.6",
     "@types/ini": "^4.1.1",
     "@types/jsonwebtoken": "^9.0.10",
+    "@types/multicast-dns": "^7.2.4",
     "@types/node": "^26.6.11",
     "@types/ws": "^8.18.2",
     "pino-pretty": "^13.2.0",
