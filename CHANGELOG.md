@@ -8,6 +8,11 @@ each `release.yml` run (see .github/workflows/release.yml) -- do not hand
 edit entries below; amend the source commit message instead and
 regenerate.
 
+## [0.10.1] - 2026-12-27
+
+### 🐛 Bug Fixes
+
+- *(snapcast)* Reliably install compatible beta packages
 ## [0.10.0] - 2026-12-23
 
 ### 🚀 Features
