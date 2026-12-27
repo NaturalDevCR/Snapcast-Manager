@@ -536,3 +536,66 @@ test('physical port: saving a sound change on a running DSP does not restart it'
   assert.deepEqual(controls(), []);
   assert.match(files[`/etc/snapclient-manager/dsp/${inst.id}.yml`], /channel_mode/);
 });
+
+test('room EQ preserves levels, applies independent filters and rejects a stale retry', async () => {
+  const a = await newInstance();
+  const b = await newInstance();
+  const band = { id: 'existing', enabled: true, type: 'peaking', freq: 100, gain: 5, q: 4 };
+  const changes = [
+    { id: a.id, before: settings({ eq: [band] }), bands: [{ ...band, id: 'north', gain: -4 }] },
+    { id: b.id, before: settings(), bands: [{ ...band, id: 'south', freq: 160, gain: -3 }] },
+  ];
+  for (const change of changes) {
+    await dspService.update(change.id, { enabled: true, settings: change.before });
+  }
+  await dspService.saveCalibration(changes);
+  await assert.rejects(dspService.saveCalibration(changes), /settings changed/);
+  const first = await dspService.get(a.id);
+  const second = await dspService.get(b.id);
+  assert.deepEqual(first.settings.eq, [band, ...changes[0].bands]);
+  assert.equal(first.settings.preampMode, 'manual');
+  assert.equal(first.settings.preampDb, -5);
+  assert.deepEqual(second.settings.eq, changes[1].bands);
+  assert.equal(second.settings.preampMode, 'auto');
+});
+
+test('alignment without EQ cuts preserves channel differences, preamp and existing filters', async () => {
+  const {id} = await newInstance();
+  const before = settings();
+  before.channels[0].delayMs = 2.5;
+  before.channels[1].invert = true;
+  await dspService.update(id, { enabled:true, settings:before });
+  const alignment = { delayMs:1.5, flip:true, allpass:{id:'phase',freq:85,q:2} };
+  await dspService.saveCalibration([{id,before,bands:[],alignment}]);
+  const after = (await dspService.get(id)).settings;
+  assert.deepEqual(after.channels.map(c => [c.delayMs,c.invert]), [[4,true],[1.5,false]]);
+  assert.equal(after.preampMode,before.preampMode);
+  assert.deepEqual(after.eq,[{...alignment.allpass,type:'allpass',gain:0,enabled:true}]);
+  await assert.rejects(dspService.saveCalibration([{id,before,bands:[],alignment}]), /settings changed/);
+  after.channels[0].delayMs = 499;
+  await dspService.update(id, { enabled:true, settings:after });
+  await assert.rejects(dspService.saveCalibration([{id,before:after,bands:[],alignment}]), /500 ms/);
+});
+
+test('room EQ rolls back earlier outputs if the next DSP rejects its filters', async () => {
+  const a = await newInstance();
+  const b = await newInstance();
+  const changes = [a,b].map(({id}) => ({
+    id, before: settings(),
+    bands: [{ id: 'cut', enabled: true, type: 'peaking', freq: 80, gain: -4, q: 4 }],
+  }));
+  for (const change of changes) {
+    await dspService.update(change.id, { enabled: true, settings: change.before });
+  }
+  let count = 0;
+  const restoreCheck = stub(camillaDspService, 'checkConfig', async () =>
+    ++count === 2 ? { ok: false, error: 'refused' } : { ok: true });
+  try {
+    await assert.rejects(dspService.saveCalibration(changes), /refused/);
+    assert.deepEqual((await dspService.get(a.id)).settings, settings());
+    assert.deepEqual((await dspService.get(b.id)).settings, settings());
+    assert.equal(count, 3);
+  } finally {
+    restoreCheck();
+  }
+});

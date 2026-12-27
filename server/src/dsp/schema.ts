@@ -4,7 +4,7 @@
 
 import { z } from 'zod';
 import type { DspSettings } from '@shared/dsp';
-import { DSP_MAX_EQ_BANDS } from './defaults';
+import { DSP_MAX_EQ_BANDS, DSP_MAX_SUBDEVICES } from './defaults';
 
 const finite = () => z.number().finite();
 const freq = finite().min(10).max(24000);
@@ -12,7 +12,7 @@ const freq = finite().min(10).max(24000);
 const bandSchema = z.object({
   id: z.string().min(1).max(64),
   enabled: z.boolean(),
-  type: z.enum(['peaking', 'lowshelf', 'highshelf', 'lowpass', 'highpass', 'notch']),
+  type: z.enum(['peaking', 'lowshelf', 'highshelf', 'lowpass', 'highpass', 'notch', 'allpass']),
   freq,
   gain: finite().min(-24).max(24),
   q: finite().min(0.1).max(20),
@@ -95,3 +95,42 @@ export const dspActionParamsSchema = z.object({
   id: z.string(),
   action: z.enum(['start', 'stop', 'restart'], { message: 'Invalid action' }),
 });
+
+const zoneId = z.string().min(1).max(128);
+
+const clientId = z.string().min(1).max(256);
+export const sweepSchema = z.object({
+  zones: z.array(zoneId).max(DSP_MAX_SUBDEVICES),
+  solo: zoneId.optional(),
+  remote: z.array(clientId).max(DSP_MAX_SUBDEVICES).default([]),
+  remoteSolo: clientId.optional(),
+  timed: z.boolean().optional(),
+}).refine(({ zones, solo, remote, remoteSolo }) =>
+  zones.length + remote.length > 0 &&
+  new Set(zones).size === zones.length && new Set(remote).size === remote.length &&
+  (!solo || zones.includes(solo)) && (!remoteSolo || remote.includes(remoteSolo)) &&
+  !(solo && remoteSolo));
+
+export const calibrationSchema = z.object({
+  zones: z.array(z.object({
+    id: zoneId,
+    before: dspSettingsSchema,
+    alignment: z.object({
+      delayMs: finite().min(0).max(40),
+      flip: z.boolean(),
+      allpass: z.object({
+        id: z.string().min(1).max(64),
+        freq: finite().min(32).max(325),
+        q: finite().min(0.4).max(2),
+      }).optional(),
+    }).optional(),
+    bands: z.array(bandSchema.extend({
+      type: z.literal('peaking'),
+      enabled: z.literal(true),
+      gain: finite().min(-6).lt(0),
+      freq: finite().min(32).max(325),
+    })).max(5),
+  })).min(1).max(DSP_MAX_SUBDEVICES),
+}).refine(({ zones }) => new Set(zones.map(z => z.id)).size === zones.length);
+
+export type CalibrationChange = z.infer<typeof calibrationSchema>['zones'][number];

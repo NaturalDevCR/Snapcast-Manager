@@ -289,6 +289,7 @@ onMounted(refreshClient);
 
       <PageHeader :title="t('clientDashboard.title')" :description="t('clientDashboard.subtitle')">
         <template #actions>
+          <a class="font-semibold text-sm text-brand-primary-text" href="/client/calibration">{{ t('clientDashboard.calibration') }}</a>
           <Button variant="subtle" :loading="systemStore.loading" @click="refreshClient">
             <span v-if="!systemStore.loading" class="material-symbols-outlined text-[1.1rem]" aria-hidden="true">refresh</span>
             {{ t('clientDashboard.syncAll') }}

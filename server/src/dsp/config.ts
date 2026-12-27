@@ -93,6 +93,7 @@ const BIQUAD_TYPE: Record<EqBandType, string> = {
   lowpass: 'Lowpass',
   highpass: 'Highpass',
   notch: 'Notch',
+  allpass: 'Allpass',
 };
 
 const MONO_GAIN_DB = -6.02;
@@ -129,7 +130,7 @@ function channelModeMixer(mode: DspSettings['channelMode']): CamillaMixer | null
 
 function biquadParameters(type: EqBandType, freq: number, gain: number, q: number): Record<string, unknown> {
   const t = BIQUAD_TYPE[type];
-  if (type === 'lowpass' || type === 'highpass' || type === 'notch') return { type: t, freq, q };
+  if (type === 'lowpass' || type === 'highpass' || type === 'notch' || type === 'allpass') return { type: t, freq, q };
   return { type: t, freq, gain, q };
 }
 

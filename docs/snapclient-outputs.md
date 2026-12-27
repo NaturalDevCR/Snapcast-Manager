@@ -4,6 +4,9 @@ Each snapclient instance plays through one ALSA output. Snapcast Manager
 can bind an instance to a **physical port** so it keeps its DAC after a
 reboot, even with several identical USB DACs.
 
+See [Room calibration](room-calibration.md) to measure several outputs in
+one room, including subwoofers managed by a second Snapcast Manager.
+
 ## Why names are not enough
 
 Linux names sound cards in the order it detects them. Identical USB DACs

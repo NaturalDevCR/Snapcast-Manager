@@ -15,6 +15,7 @@ import alsaMixerRouter from './routes/alsaMixer';
 import toolsRouter from './routes/tools';
 import pipeSourcesRouter from './routes/pipeSources';
 import eventsRouter from './routes/events';
+import { restoreCalibrationPlayback } from './calibration/playback';
 import dspRouter from './routes/dsp';
 import { dspService } from './services/dsp';
 import healthRouter from './routes/health';
@@ -150,6 +151,13 @@ app.use(express.static(path.join(__dirname, '../../client/dist')));
 
 // SPA Fallback - Path-less middleware for Express 5 compatibility
 app.use((req, res) => {
+  // The calibration coordinator opens a second Manager for an explicitly
+  // approved MessageChannel. Keep Helmet's isolation on all other routes.
+  if (req.path === '/client/calibration') {
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+  } else if (req.path === '/client/calibration/link') {
+    res.setHeader('Cross-Origin-Opener-Policy', 'unsafe-none');
+  }
   res.sendFile(path.join(__dirname, '../../client/dist/index.html'));
 });
 
@@ -218,6 +226,7 @@ async function start(): Promise<void> {
   // at all, needs (see that file's header for the log-rate-limiting that
   // keeps a permanently-absent snapserver from flooding the console).
   snapcastLive.start();
+  await restoreCalibrationPlayback().catch(err => log.error({ err }, 'Failed to restore calibration streams'));
 
   const server = app.listen(PORT, () => {
     log.info(`Server running on http://localhost:${PORT}`);

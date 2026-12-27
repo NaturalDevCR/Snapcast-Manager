@@ -12,6 +12,8 @@
 // (onInstanceDeleted, onInstanceControlled, onInstanceUpdated, summaries)
 // so instance changes reach the DSP.
 
+import { isDeepStrictEqual } from 'node:util';
+import type { CalibrationChange } from '../dsp/schema';
 import { randomUUID } from 'crypto';
 import * as path from 'path';
 import db from '../database';
@@ -32,7 +34,7 @@ import { LAUNCHER_PATH, pcmForMode } from './snapclientOutputs';
 import { camillaDspService } from './camilladsp';
 import { buildCamillaConfig, serializeCamillaConfig, dspLatencyMs, dspPort } from '../dsp/config';
 import { computeResponse, autoPreampDb } from '../dsp/response';
-import { DSP_MAX_SUBDEVICES } from '../dsp/defaults';
+import { DSP_MAX_SUBDEVICES, DSP_MAX_EQ_BANDS } from '../dsp/defaults';
 import { getDspRow, parseStoredSettings, dspRouteFor, type DspRow } from '../dsp/route';
 import { sendCommand, readLiveState, LevelStream, CamillaError, CamillaUnavailableError } from '../dsp/wsClient';
 import { DspConflictError, DspConfigRejectedError } from '../dsp/errors';
@@ -339,6 +341,68 @@ export class DspService {
 
   update(id: string, input: UpdateDspInput): Promise<DspInstanceView | null> {
     return this.serialize(id, () => this.applyUpdate(id, input));
+  }
+
+  // Take the same queues as editor saves, in stable order for overlapping rooms.
+  saveCalibration(changes: CalibrationChange[]): Promise<void> {
+    const ids = [...new Set(changes.map(change => change.id))].sort();
+    const lock = (index: number): Promise<void> => index === ids.length
+      ? this.applyCalibration(changes)
+      : this.serialize(ids[index], () => lock(index + 1));
+    return lock(0);
+  }
+
+  private async applyCalibration(changes: CalibrationChange[]): Promise<void> {
+    const prepared = changes.map(({ id, before, bands, alignment }) => {
+      const row = getDspRow(id);
+      if (!row?.enabled || !isDeepStrictEqual(this.settingsOf(row), before)) {
+        throw new DspConflictError('DSP settings changed. Measure the room again.');
+      }
+      const settings = structuredClone(before);
+      settings.eq.push(...bands);
+      if (alignment) {
+        for (const channel of settings.channels) {
+          channel.delayMs += alignment.delayMs;
+          if (channel.delayMs > 500) throw new DspConflictError('Channel delay exceeds 500 ms.');
+          if (alignment.flip) channel.invert = !channel.invert;
+        }
+        if (alignment.allpass) {
+          settings.eq.push({ ...alignment.allpass, enabled: true, type: 'allpass', gain: 0 });
+        }
+      }
+      if (settings.eq.length > DSP_MAX_EQ_BANDS) throw new DspConflictError('Not enough free EQ bands.');
+      // Preserve measured balance. Recalculating the automatic preamp after
+      // removing a peak could otherwise raise this output above the others.
+      if (bands.length && before.preampMode === 'auto' && autoPreampDb(before) !== autoPreampDb(settings)) {
+        settings.preampMode = 'manual';
+        settings.preampDb = autoPreampDb(before);
+        if (settings.preampDb < -40) throw new DspConflictError('Preamp outside the manual range.');
+      }
+      return { id, before, settings, changed: !isDeepStrictEqual(settings, before) };
+    });
+    const attempted: typeof prepared = [];
+    try {
+      for (const change of prepared) {
+        if (!change.changed) continue;
+        attempted.push(change);
+        const result = await this.applyUpdate(change.id, { enabled: true, settings: change.settings });
+        if (!result) throw new DspConflictError('An output was removed during calibration.');
+      }
+    } catch (err) {
+      // applyUpdate can fail after writing the row but before reloading the DSP.
+      const failed: string[] = [];
+      for (const change of attempted.reverse()) {
+        const row = getDspRow(change.id);
+        if (!row?.enabled || !isDeepStrictEqual(this.settingsOf(row), change.settings)) continue;
+        try {
+          await this.applyUpdate(change.id, { enabled: true, settings: change.before });
+        } catch {
+          failed.push(snapclientInstanceService.getInstance(change.id)?.name ?? change.id);
+        }
+      }
+      if (failed.length) throw new DspConflictError('Check DSP recovery for ' + failed.join(', '));
+      throw err;
+    }
   }
 
   private async applyUpdate(id: string, input: UpdateDspInput): Promise<DspInstanceView | null> {

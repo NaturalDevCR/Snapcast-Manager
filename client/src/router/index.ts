@@ -79,6 +79,18 @@ const router = createRouter({
       meta: { requiresAuth: true }
     },
     {
+      path: '/client/calibration',
+      name: 'room-calibration',
+      component: () => import('../views/RoomCalibration.vue'),
+      meta: { requiresAuth: true }
+    },
+    {
+      path: '/client/calibration/link',
+      name: 'calibration-link',
+      component: () => import('../views/CalibrationLink.vue'),
+      meta: { requiresAuth: true }
+    },
+    {
       path: '/client/:id/dsp',
       name: 'dsp-editor',
       component: () => import('../views/DspEditor.vue'),

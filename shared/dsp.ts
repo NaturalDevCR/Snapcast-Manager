@@ -4,7 +4,7 @@
 // nothing here may carry runtime code. The DSP logic itself (config
 // generation, response math, REW parsing) lives in server/src/dsp/.
 
-export type EqBandType = 'peaking' | 'lowshelf' | 'highshelf' | 'lowpass' | 'highpass' | 'notch';
+export type EqBandType = 'peaking' | 'lowshelf' | 'highshelf' | 'lowpass' | 'highpass' | 'notch' | 'allpass';
 
 export interface EqBand {
   /** Client-generated stable id, used as the list key and drag handle id. */
@@ -13,7 +13,7 @@ export interface EqBand {
   type: EqBandType;
   /** Hz */
   freq: number;
-  /** dB. Ignored by lowpass, highpass and notch. */
+  /** dB. Ignored by lowpass, highpass, notch and allpass. */
   gain: number;
   q: number;
 }

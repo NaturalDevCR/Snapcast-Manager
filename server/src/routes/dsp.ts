@@ -2,6 +2,7 @@
 // control, presets, response preview and REW import. See
 // docs/superpowers/specs/2026-12-16-camilladsp-integration-design.md.
 
+import { CalibrationError, playCalibrationSweep } from '../calibration/playback';
 import express, { Request, Response } from 'express';
 import { authenticateToken, authenticateTokenOrSseTicket } from '../auth';
 import { validate, ValidatedRequest } from '../middleware/validate';
@@ -12,6 +13,8 @@ import { parseRewFilters } from '../dsp/rew';
 import { DspConflictError, DspConfigRejectedError } from '../dsp/errors';
 import type { LevelStream } from '../dsp/wsClient';
 import {
+  calibrationSchema,
+  sweepSchema,
   dspActionParamsSchema,
   muteBodySchema,
   presetBodySchema,
@@ -97,6 +100,35 @@ export function createDspRouter(): DspRouter {
   });
 
   router.use(authenticateToken);
+
+  router.post('/calibration/sweep', async (req, res) => {
+    const input = sweepSchema.safeParse(req.body);
+    if (!input.success) {
+      return res.status(400).json({ error: 'Select distinct output zones.' });
+    }
+    const controller = new AbortController();
+    res.once('close', () => controller.abort());
+    try {
+      const { zones, solo, remote, remoteSolo } = input.data;
+      const sweep = await playCalibrationSweep(zones, controller.signal, solo, remote, remoteSolo, input.data.timed);
+      if (!res.destroyed) res.json(sweep);
+    } catch (err) {
+      if (res.destroyed) return;
+      if (err instanceof CalibrationError) return res.status(409).json({ error: err.message });
+      sendError(res, err);
+    }
+  });
+
+  router.post('/calibration/apply', async (req, res) => {
+    const input = calibrationSchema.safeParse(req.body);
+    if (!input.success) return res.status(400).json({ error: 'Invalid calibration settings.' });
+    try {
+      await dspService.saveCalibration(input.data.zones);
+      res.json({ ok: true });
+    } catch (err) {
+      sendError(res, err);
+    }
+  });
 
   router.get('/status', async (_req, res) => {
     try {

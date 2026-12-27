@@ -22,6 +22,11 @@ test('default settings are valid', () => {
   assert.equal(dspSettingsSchema.safeParse(defaultDspSettings()).success, true);
 });
 
+test('phase alignment bands survive settings validation', () => {
+  const allpass = { ...band, type: 'allpass', freq: 80, gain: 0 };
+  assert.deepEqual(dspSettingsSchema.parse({ ...defaultDspSettings(), eq: [allpass] }).eq, [allpass]);
+});
+
 test('a full set of bands and crossovers is valid', () => {
   const s = withChange(x => {
     x.eq = Array.from({ length: 20 }, (_, i) => ({ ...band, id: String(i) }));
@@ -37,7 +42,7 @@ const invalid: [string, (s: any) => void][] = [
   ['band frequency below 10 Hz', s => (s.eq = [{ ...band, freq: 5 }])],
   ['gain above 24 dB', s => (s.eq = [{ ...band, gain: 25 }])],
   ['Q of 0', s => (s.eq = [{ ...band, q: 0 }])],
-  ['unknown band type', s => (s.eq = [{ ...band, type: 'allpass' }])],
+  ['unknown band type', s => (s.eq = [{ ...band, type: 'unsupported' }])],
   ['crossover order 3', s => (s.crossover.lowpass.order = 3)],
   ['crossover above Nyquist', s => ((s.samplerate = 44100), (s.crossover.lowpass.freq = 23000))],
   ['chunksize 4096', s => (s.chunksize = 4096)],

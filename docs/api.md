@@ -1251,8 +1251,9 @@ The `DspSettings` shape (all fields required; bounds are enforced):
 }
 ```
 
-`channelMode`: `stereo` | `mono` | `left` | `right` | `swap`. Band `type`:
-`peaking` | `lowshelf` | `highshelf` | `lowpass` | `highpass` | `notch`;
+`channelMode` accepts `stereo`, `mono`, `left`, `right` or `swap`. Band `type`
+accepts `peaking`, `lowshelf`, `highshelf`, `lowpass`, `highpass`, `notch`
+or `allpass`. The last four ignore gain. The limits are
 `freq` 10–24000 Hz and below Nyquist, `gain` ±24 dB, `q` 0.1–20, at most 20
 bands. Crossover `order`: 2 | 4 | 8 (Linkwitz-Riley). `trimDb` −40..12,
 `delayMs` 0–500, `preampDb` −40..12, `clipLimitDb` −20..0. `samplerate`:
@@ -1347,6 +1348,33 @@ Body `{ "mute": boolean }`.
 ### `GET /api/dsp/instances/:id/logs` — AUTH
 
 `{ "logs": "<journal lines>" }` for the DSP unit.
+
+### `POST /api/dsp/calibration/sweep` — AUTH
+
+Plays one [room calibration](room-calibration.md) sweep on the local
+Snapserver. Send `zones` with local instance IDs and optionally `remote`
+with linked Snapcast client IDs. At least one output is required. Set
+either `solo` to one of the local IDs or `remoteSolo` to one of the remote
+IDs to isolate an output. Omit both for a combined sweep.
+
+The response contains `sampleRate` (48000) and `reference` (base64 mono
+signed 16-bit little-endian PCM). With `timed: true`, the server plays two
+timing chirps and returns `timing` with `marker` in the same format plus
+`sweepOffset` and `markerSpacing` in samples from the first chirp. The
+server restores temporary route and mute changes on completion or abort.
+
+### `POST /api/dsp/calibration/apply` — AUTH
+
+Send `zones` as an array of objects with a local instance `id`, the
+measured `before` settings and `bands` (zero to five enabled peaking cuts
+from 32 to 325 Hz, each up to 6 dB). For time alignment send empty
+`bands` and an `alignment` object with `delayMs` (an increment of 0–40 ms)
+and `flip` (whether to invert both channels). Optional `alignment.allpass`
+adds a phase-only band with `id`, `freq` (32–325 Hz) and `q` (0.4–2).
+
+Returns `{ "ok": true }` on success. Changed baseline settings, an
+excessive total delay or insufficient band capacity cause a conflict.
+The two Managers commit separately, each after local approval in the UI.
 
 ### `POST /api/dsp/response` — AUTH — **Zod** (`responseBodySchema`)
 
