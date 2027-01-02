@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
+import ToastNotification from './components/ToastNotification.vue';
 import { useUIStore } from './stores/ui';
 import { useAuthStore } from './stores/auth';
 import { useEventSource } from './composables/useEventSource';
 
+const { t } = useI18n({ useScope: 'global' });
 const uiStore = useUIStore();
 const authStore = useAuthStore();
 const sse = useEventSource();
@@ -58,7 +61,7 @@ onMounted(() => {
     if (remaining < 10 * 60 * 1000 && !warned) {
       warned = true;
       const minutes = Math.max(1, Math.round(remaining / 60000));
-      uiStore.showToast(`Your session expires in ~${minutes} min. Save your work and log in again soon.`, 'warning', 15000);
+      uiStore.showToast(t('common.sessionExpiring', { minutes }), 'warning', 15000);
     }
   }, 60 * 1000);
 });
@@ -70,4 +73,6 @@ onUnmounted(() => {
 
 <template>
   <router-view></router-view>
+  <!-- Here and not in Layout: login and setup have no Layout, and their errors are toasts. -->
+  <ToastNotification />
 </template>

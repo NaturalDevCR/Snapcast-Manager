@@ -11,7 +11,6 @@ import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useSystemStore } from '../stores/system';
 import { useRoute } from 'vue-router';
-import ToastNotification from './ToastNotification.vue';
 import ConfirmDialog from './ConfirmDialog.vue';
 import PromptDialog from './PromptDialog.vue';
 import AppSidebar from './AppSidebar.vue';
@@ -101,7 +100,6 @@ const isClientMode = computed(() => isClientView(systemStore.snapcastMode, route
     </main>
 
     <!-- Global Components -->
-    <ToastNotification />
     <ConfirmDialog />
     <PromptDialog />
   </div>

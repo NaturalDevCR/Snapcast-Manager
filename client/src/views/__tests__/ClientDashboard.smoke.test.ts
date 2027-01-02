@@ -8,6 +8,9 @@ import { useSnapclientInstancesStore } from '../../stores/snapclientInstances';
 import { useUIStore } from '../../stores/ui';
 import { useDspStore } from '../../stores/dsp';
 
+// App.vue shows the toasts, so they are not part of this view's own text.
+const toastText = () => useUIStore().toasts.map((toast) => toast.message).join('\n');
+
 describe('ClientDashboard.vue', () => {
   it('mounts without throwing', async () => {
     const wrapper = await mountSmokeTest(ClientDashboard, '/client');
@@ -51,7 +54,7 @@ describe('ClientDashboard.vue', () => {
     expect(refresh).toHaveBeenCalled();
     expect(fetchInstances).toHaveBeenCalled();
     expect(fetchOutputs).toHaveBeenCalled();
-    expect(wrapper.text()).toContain('snapclient installed successfully!');
+    expect(toastText()).toContain('snapclient installed successfully!');
   });
 
   it('shows the error and still re-reads the package state when the install job fails', async () => {
@@ -68,7 +71,7 @@ describe('ClientDashboard.vue', () => {
     await flushPromises();
 
     expect(refresh).toHaveBeenCalled();
-    expect(wrapper.text()).toContain('Failed: boom');
+    expect(toastText()).toContain('Failed: boom');
   });
 
   // The per-instance volume sliders moved to the mixer page; the card links there.
@@ -225,7 +228,7 @@ describe('ClientDashboard.vue', () => {
       expect(deleteCalls).toHaveLength(1);
       expect(String(deleteCalls[0]![0])).toContain('/snapclient-instances/inst-1');
 
-      expect(wrapper.text()).toMatch(/deleted/i);
+      expect(toastText()).toMatch(/deleted/i);
     });
   });
 

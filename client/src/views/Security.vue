@@ -2,7 +2,7 @@
 import { ref, computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useUIStore } from '../stores/ui';
-import { fetchApi } from '../utils/api';
+import { useAuthStore } from '../stores/auth';
 import LocalHttps from '../components/LocalHttps.vue';
 import Layout from '../components/Layout.vue';
 import Button from '../components/ui/Button.vue';
@@ -11,6 +11,7 @@ import Card from '../components/Card.vue';
 
 const { t } = useI18n({ useScope: 'global' });
 const uiStore = useUIStore();
+const authStore = useAuthStore();
 
 const currentPassword = ref('');
 const newPassword = ref('');
@@ -39,13 +40,7 @@ const handleChangePassword = async () => {
   }
   isSavingPassword.value = true;
   try {
-    await fetchApi('/auth/change-password', {
-      method: 'POST',
-      body: JSON.stringify({
-        currentPassword: currentPassword.value,
-        newPassword: newPassword.value
-      })
-    });
+    await authStore.changePassword(currentPassword.value, newPassword.value);
     uiStore.showToast(t('security.passwordChanged'), 'success');
     currentPassword.value = '';
     newPassword.value = '';

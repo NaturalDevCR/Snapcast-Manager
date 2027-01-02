@@ -4,7 +4,7 @@
   "usernameLabel": "Username",
   "usernamePlaceholder": "e.g. admin",
   "passwordLabel": "Password",
-  "passwordPlaceholder": "At least 8 characters",
+  "passwordPlaceholder": "At least 12 characters",
   "confirmLabel": "Confirm",
   "confirmPlaceholder": "Repeat password",
   "initializing": "Creating account…",

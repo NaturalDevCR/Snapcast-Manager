@@ -17,5 +17,6 @@
   "snapcastInstalledVersion": "Installed package",
   "snapcastMissingPin": "Version {tag} is no longer available for this device. Choose another version.",
   "snapcastOlderBuild": "Beta {tag} has no compatible package for this device.",
-  "retry": "Retry"
+  "retry": "Retry",
+  "sessionExpiring": "Your session expires in ~{minutes} min. Save your work and log in again soon."
 }

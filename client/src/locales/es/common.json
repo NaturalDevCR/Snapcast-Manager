@@ -17,5 +17,6 @@
   "snapcastInstalledVersion": "Paquete instalado",
   "snapcastMissingPin": "La versión {tag} ya no está disponible para este equipo. Elige otra versión.",
   "snapcastOlderBuild": "La beta {tag} no tiene un paquete compatible con este equipo.",
-  "retry": "Reintentar"
+  "retry": "Reintentar",
+  "sessionExpiring": "Tu sesión vence en ~{minutes} min. Guarda tu trabajo y vuelve a iniciar sesión pronto."
 }
