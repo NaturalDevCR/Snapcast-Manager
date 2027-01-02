@@ -136,7 +136,7 @@ export class BackupScheduleService {
     if (!TIME_RE.test(update.time)) {
       throw new Error(`Invalid time '${update.time}', expected HH:mm`);
     }
-    if (update.frequency === 'weekly' && (update.dayOfWeek === undefined || update.dayOfWeek < 0 || update.dayOfWeek > 6)) {
+    if (update.frequency === 'weekly' && (!Number.isInteger(update.dayOfWeek) || update.dayOfWeek! < 0 || update.dayOfWeek! > 6)) {
       throw new Error('dayOfWeek (0-6) is required when frequency is weekly');
     }
     if (!Number.isInteger(update.retainCount) || update.retainCount < 1) {
@@ -232,9 +232,12 @@ export class BackupScheduleService {
     } finally {
       this.running = false;
     }
-    config.lastRunAt = new Date().toISOString();
-    config.nextRunAt = computeNextRunAt(config, new Date()).toISOString();
-    await this.save(config);
+    // Read again: the schedule may have been edited while the backup ran, and
+    // saving the copy from before would undo that edit.
+    const current = await this.load();
+    current.lastRunAt = new Date().toISOString();
+    if (current.enabled) current.nextRunAt = computeNextRunAt(current, new Date()).toISOString();
+    await this.save(current);
   }
 
   /** Idempotent -- a second call while already running is a no-op, same

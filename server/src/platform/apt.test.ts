@@ -376,7 +376,7 @@ test('remove() prefixes with sudo via argv when needsSudo() is true', async () =
     await remove(['ffmpeg']);
     assert.equal(calls.length, 1);
     assert.equal(calls[0].bin, 'sudo');
-    assert.deepEqual(calls[0].args, ['apt-get', 'remove', '--purge', '-y', 'ffmpeg']);
+    assert.deepEqual(calls[0].args, ['DEBIAN_FRONTEND=noninteractive', 'apt-get', 'remove', '--purge', '-y', 'ffmpeg']);
   } finally {
     restoreRun();
     restoreSudo();

@@ -38,6 +38,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import * as execModule from '../platform/exec';
+import { ExecError } from '../platform/exec';
 import { BackupService, BackupComponent, resolveBackupPath } from './backup';
 import fsPromisesDefault from 'fs/promises';
 import { dbDir } from '../database';
@@ -874,6 +875,42 @@ test('cleanupOldBackups() deletes only the oldest backups beyond MAX_BACKUPS=15,
     restoreRun();
     restoreSudo();
     restoreReaddir();
+  }
+});
+
+test('cleanupOldBackups() goes by date, whichever component a backup is for', async () => {
+  const calls: Call[] = [];
+  const restoreRun = stubRun(calls);
+  const restoreSudo = stubNeedsSudo(false);
+  const names = Array.from({ length: 15 }, (_, i) => `pre-snapserver-20260101-${String(i).padStart(6, '0')}.tar.gz`);
+  names.push('pre-ffmpeg-20260601-120000.tar.gz');
+  const restoreReaddir = stubModuleFn(fsPromisesDefault, 'readdir', async () => names);
+  try {
+    await (new BackupService() as any).cleanupOldBackups();
+    assert.deepEqual(calls.filter(c => c.bin === 'rm').map(c => c.args[1]), [`${BACKUP_DIR}/pre-snapserver-20260101-000000.tar.gz`]);
+  } finally {
+    restoreRun();
+    restoreSudo();
+    restoreReaddir();
+  }
+});
+
+test('a file that changed while it was archived does not fail the backup, but any other tar error does', async () => {
+  const restoreSudo = stubNeedsSudo(false);
+  const fail = (code: number, stderr: string) =>
+    stubModuleFn(execModule, 'run', async (bin: string, args: string[]) => {
+      throw new ExecError(bin, args, code, '', stderr);
+    });
+  const service = new BackupService() as any;
+  let restoreRun = fail(1, 'tar: /opt/data/snapmanager.db-wal: file changed as we read it');
+  try {
+    await service.createArchive(['czf', 'x']);
+    restoreRun();
+    restoreRun = fail(1, 'sudo: a password is required');
+    await assert.rejects(service.createArchive(['czf', 'x']), /tar/);
+  } finally {
+    restoreRun();
+    restoreSudo();
   }
 });
 
