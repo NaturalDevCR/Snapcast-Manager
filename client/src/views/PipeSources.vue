@@ -23,13 +23,15 @@ const { t } = useI18n({ useScope: 'global' });
 // ---- polling ----
 let pollInterval: ReturnType<typeof setInterval> | null = null;
 
-onMounted(async () => {
-  await store.fetchPipes();
-  await store.fetchZombieCount();
-  pollInterval = setInterval(async () => {
-    await store.fetchPipes();
-    await store.fetchZombieCount();
-  }, 8000);
+// A poll that fails is not worth a toast every 8 seconds: the next one may work.
+const refreshPipes = () =>
+  Promise.all([store.fetchPipes(), store.fetchZombieCount()]).catch((err) => console.error('Pipe source refresh failed:', err));
+
+onMounted(() => {
+  // Started before any await: a view left meanwhile would otherwise start it
+  // after onUnmounted, and it would run for good.
+  pollInterval = setInterval(refreshPipes, 8000);
+  void refreshPipes();
 });
 
 onUnmounted(() => {
@@ -383,7 +385,7 @@ const isZombieWarning = computed(() => (store.zombieCount ?? 0) > 100);
     <LogsModal ref="logsModal" />
 
     <!-- Import Existing Modal (Task 40: extracted into ImportModal.vue) -->
-    <ImportModal ref="importModal" />
+    <ImportModal ref="importModal" @imported="needsRestart = true" />
 
     <!-- Config File Editor Modal (Task 41: extracted into ConfigEditorModal.vue) -->
     <ConfigEditorModal ref="configEditorModal" />

@@ -81,6 +81,20 @@ export function assertProtectedDirectivesUnchanged(content: string, baseline: st
   }
 }
 
+/**
+ * Free text as a single-line unit value such as Description=. Doubles `%`,
+ * which systemd expands, and drops what would end or continue the line, for
+ * names stored before they were validated.
+ */
+export function unitText(text: string): string {
+  return escapeSpecifiers(text.replace(/\p{Cc}+/gu, ' ').replace(/\\/g, '/'));
+}
+
+/** `%` starts a systemd specifier (`%C` is the cache directory); `%%` is a literal one. */
+export function escapeSpecifiers(text: string): string {
+  return text.replace(/%/g, '%%');
+}
+
 /** False on any `id` failure, so callers can skip work and warn. */
 export async function unprivilegedUserExists(): Promise<boolean> {
   try {

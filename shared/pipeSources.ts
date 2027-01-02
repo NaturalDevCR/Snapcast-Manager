@@ -39,6 +39,8 @@ export type UpdatePipeSourceInput = Partial<CreatePipeSourceInput>;
 /** Request body for POST /api/pipe-sources/adopt. */
 export interface AdoptPipeSourceInput extends CreatePipeSourceInput {
   existingServiceName?: string;
+  /** The `fifoPath` of the discovered source being imported. */
+  fifoPath?: string;
 }
 
 /** Request body for POST /api/pipe-sources/:id/control. */

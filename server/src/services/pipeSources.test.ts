@@ -2363,3 +2363,155 @@ test('migrateRadioUnitsToUnprivileged() changes nothing when snapaudio is missin
     restorePlatform();
   }
 });
+
+// ============================================================================
+// FIFO prefixes, systemd specifiers, type changes, failed creates, adoption
+// ============================================================================
+
+const MPD_TWO_OUTPUTS = (a: string, b: string) => `music_directory "/music"
+
+audio_output {
+	type		"fifo"
+	name		"A"
+	path		"${a}"
+}
+
+audio_output {
+	type		"fifo"
+	name		"B"
+	path		"${b}"
+}
+`;
+
+function stubMpdConf(content: string): () => void {
+  return stubFsPromises({
+    access: async (p: string) => {
+      if (p !== '/etc/mpd.conf') throw new Error('ENOENT');
+    },
+    readFile: async () => content,
+  });
+}
+
+test('deleting an mpd source keeps the output of another whose FIFO path only starts the same', async () => {
+  const calls: Call[] = [];
+  const restorePlatform = stubAllPlatformCalls(calls);
+  const name = uniqueName('mpd-prefix');
+  const conf = MPD_TWO_OUTPUTS(getFifoPath(name), getFifoPath(`${name} 2`));
+  const restoreFs = stubMpdConf(conf);
+  try {
+    const pipe = await pipeSourceService.create(baseCreateInput({ name, type: 'mpd', url: '' }));
+    calls.length = 0;
+    await pipeSourceService.delete(pipe.id);
+    const written = calls.find(c => c.kind === 'files.installPrivilegedFile')!.args[1] as string;
+    assert.ok(!written.includes(`"${getFifoPath(name)}"`));
+    assert.ok(written.includes(`"${getFifoPath(`${name} 2`)}"`));
+  } finally {
+    restoreFs();
+    restorePlatform();
+  }
+});
+
+test('radio units escape % so systemd does not expand the URL or the name', async () => {
+  const unit = buildRadioServiceContent({
+    ...baseCreateInput({ name: '100% Caf\u00e9', url: 'https://example.com/Caf%C3%A9.mp3' }),
+    id: 'x',
+    createdAt: '',
+  } as any);
+  assert.ok(unit.includes('Description=Radio Stream: 100%% Caf\u00e9\n'));
+  assert.ok(unit.includes('-i "https://example.com/Caf%%C3%%A9.mp3"'));
+});
+
+test('a stored name with a line break cannot add a directive to the unit', () => {
+  const unit = buildRadioServiceContent({ ...baseCreateInput({ name: 'A\n[Service]\nUser=root' }), id: 'x', createdAt: '' } as any);
+  assert.ok(unit.includes('Description=Radio Stream: A [Service] User=root\n'));
+});
+
+test('changing a source from radio to mpd removes its radio unit', async () => {
+  const calls: Call[] = [];
+  const restorePlatform = stubAllPlatformCalls(calls);
+  const restoreFs = stubMpdConf('');
+  try {
+    const pipe = await pipeSourceService.create(baseCreateInput({ name: uniqueName('radio-to-mpd') }));
+    calls.length = 0;
+    await pipeSourceService.update(pipe.id, { type: 'mpd' });
+    const unit = `${getSystemdServiceName(pipe.name)}.service`;
+    const control = calls.filter(c => c.kind === 'systemd.control').map(c => c.args);
+    assert.deepEqual(control, [[unit, 'stop'], [unit, 'disable'], ['mpd.service', 'restart']]);
+    assert.ok(calls.some(c => c.kind === 'exec.run' && c.args[1].includes(`/etc/systemd/system/${unit}`)));
+  } finally {
+    restoreFs();
+    restorePlatform();
+  }
+});
+
+test('update() refuses a radio source without a URL before writing anything', async () => {
+  const calls: Call[] = [];
+  const restorePlatform = stubAllPlatformCalls(calls);
+  try {
+    const pipe = await pipeSourceService.create(baseCreateInput({ name: uniqueName('radio-no-url') }));
+    calls.length = 0;
+    await assert.rejects(pipeSourceService.update(pipe.id, { url: '' }), /url is required/);
+    assert.equal(calls.length, 0);
+    assert.equal(pipeSourceService.getById(pipe.id)!.url, pipe.url);
+  } finally {
+    restorePlatform();
+  }
+});
+
+test('create() leaves nothing behind when the MPD config is missing, so the name can be used again', async () => {
+  const calls: Call[] = [];
+  const restorePlatform = stubAllPlatformCalls(calls);
+  const restoreFs = stubFsPromises({ access: async () => { throw new Error('ENOENT'); } });
+  const input = baseCreateInput({ name: uniqueName('mpd-missing'), type: 'mpd', url: '' });
+  try {
+    await assert.rejects(pipeSourceService.create(input), /mpd.conf not found/);
+    assert.equal(pipeSourceService.list().some(p => p.name === input.name), false);
+    assert.ok(calls.some(c => c.kind === 'config.removeStreamSourceByFifo' && c.args[0] === getFifoPath(input.name)));
+  } finally {
+    restoreFs();
+    restorePlatform();
+  }
+});
+
+test('adopt() points snapserver at the FIFO the new unit writes to', async () => {
+  const calls: Call[] = [];
+  const restorePlatform = stubAllPlatformCalls(calls);
+  const name = uniqueName('adopt-moves-fifo');
+  const restoreDiscover = stubDiscover([
+    { name, fifoPath: '/tmp/handmade', sourceUri: 'pipe:///tmp/handmade', idleThreshold: 15000, detectedType: 'radio', existingService: null },
+  ]);
+  try {
+    await pipeSourceService.adopt(baseAdoptInput({ name, fifoPath: '/tmp/handmade' }) as any);
+    assert.deepEqual(calls.find(c => c.kind === 'config.removeStreamSourceByFifo')!.args, ['/tmp/handmade']);
+    assert.ok(calls.find(c => c.kind === 'config.addStreamSource')!.args[0].startsWith(`pipe://${getFifoPath(name)}?`));
+  } finally {
+    restoreDiscover();
+    restorePlatform();
+  }
+});
+
+test('adopt() keeps the snapserver entry when the FIFO path does not change', async () => {
+  const calls: Call[] = [];
+  const restorePlatform = stubAllPlatformCalls(calls);
+  const name = uniqueName('adopt-same-fifo');
+  const fifoPath = getFifoPath(name);
+  const restoreDiscover = stubDiscover([
+    { name, fifoPath, sourceUri: `pipe://${fifoPath}`, idleThreshold: 15000, detectedType: 'radio', existingService: null },
+  ]);
+  try {
+    await pipeSourceService.adopt(baseAdoptInput({ name, fifoPath }) as any);
+    assert.equal(calls.some(c => c.kind.startsWith('config.')), false);
+  } finally {
+    restoreDiscover();
+    restorePlatform();
+  }
+});
+
+test('adopt() refuses a fifoPath that discover() did not find', async () => {
+  const restoreDiscover = stubDiscover([]);
+  try {
+    await assert.rejects(pipeSourceService.adopt(baseAdoptInput({ fifoPath: '/etc/passwd' }) as any), /fifoPath does not match/);
+  } finally {
+    restoreDiscover();
+  }
+});

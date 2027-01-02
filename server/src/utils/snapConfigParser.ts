@@ -1,3 +1,5 @@
+import { safeDecodeURIComponent } from './uri';
+
 export interface SnapServerConfig {
   [section: string]: {
     [key: string]: string | string[] | boolean | number;
@@ -27,7 +29,9 @@ export class SnapConfigParser {
         // Convert common types
         if (value === 'true') value = true;
         else if (value === 'false') value = false;
-        else if (!isNaN(Number(value)) && value !== '') value = Number(value);
+        // Only when the number writes back as the same text: "0123" or "1e3"
+        // would otherwise be saved as a different value.
+        else if (value !== '' && String(Number(value)) === value) value = Number(value);
 
         if (config[currentSection][key] !== undefined) {
            // If key exists, convert to array or push to array
@@ -70,7 +74,7 @@ export class SnapConfigParser {
           for (const src of sourceList) {
             const srcStr = String(src);
             const nameMatch = srcStr.match(/[?&]name=([^&]+)/);
-            const sourceName = nameMatch ? decodeURIComponent(nameMatch[1]!) : '';
+            const sourceName = nameMatch ? safeDecodeURIComponent(nameMatch[1]!) : '';
             if (sourceName) {
               content += `# ${sourceName}\n`;
             }

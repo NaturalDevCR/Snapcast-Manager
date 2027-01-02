@@ -17,10 +17,12 @@
 // store) and `uiStore` (the UI/toast store) directly, no prop-drilling
 // needed for either.
 import { ref } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { Dialog, DialogPanel, TransitionChild, TransitionRoot } from '@headlessui/vue';
 import { usePipeSourcesStore, type PipeSource } from '../../stores/pipeSources';
 import { useUIStore } from '../../stores/ui';
 
+const { t } = useI18n({ useScope: 'global' });
 const store = usePipeSourcesStore();
 const uiStore = useUIStore();
 
@@ -42,7 +44,7 @@ async function open(pipe: PipeSource) {
     configContent.value = result.content;
     configFilePath.value = result.filePath;
   } catch (err: any) {
-    uiStore.showToast(err.message || 'Failed to load config', 'error');
+    uiStore.showToast(err.message || t('pipeSources.configLoadFailed'), 'error');
     showConfigEditor.value = false;
   } finally {
     loadingConfig.value = false;
@@ -54,11 +56,11 @@ async function saveConfigEditor() {
   savingConfig.value = true;
   try {
     await store.setConfig(configEditorPipe.value.id, configContent.value);
-    uiStore.showToast('Config saved and service restarted', 'success');
+    uiStore.showToast(t('pipeSources.configSaved'), 'success');
     showConfigEditor.value = false;
     await store.fetchPipes();
   } catch (err: any) {
-    uiStore.showToast(err.message || 'Failed to save config', 'error');
+    uiStore.showToast(err.message || t('pipeSources.configSaveFailed'), 'error');
   } finally {
     savingConfig.value = false;
   }
@@ -102,7 +104,7 @@ defineExpose({ open });
             </h3>
             <p class="text-xs text-text-muted mt-0.5 font-mono">{{ configFilePath }}</p>
           </div>
-          <button @click="showConfigEditor = false" class="text-text-muted hover:text-text-main transition min-w-[40px] min-h-[40px] flex items-center justify-center" aria-label="Close config editor">
+          <button @click="showConfigEditor = false" class="text-text-muted hover:text-text-main transition min-w-[40px] min-h-[40px] flex items-center justify-center" :aria-label="t('pipeSources.configClose')">
             <span class="material-symbols-outlined text-[1.2rem]">close</span>
           </button>
         </div>

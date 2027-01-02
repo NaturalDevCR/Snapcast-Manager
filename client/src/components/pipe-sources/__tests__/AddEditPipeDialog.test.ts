@@ -11,6 +11,7 @@ import { createPinia, setActivePinia } from 'pinia';
 import { nextTick } from 'vue';
 import AddEditPipeDialog from '../AddEditPipeDialog.vue';
 import { usePipeSourcesStore, type PipeSource } from '../../../stores/pipeSources';
+import { createTestI18n } from '../../../test/mountView';
 
 // @headlessui/vue's Dialog teleports its rendered markup into a real
 // `document.body` node, outside the mounted wrapper's own DOM subtree.
@@ -61,7 +62,7 @@ describe('AddEditPipeDialog.vue', () => {
     const pinia = createPinia();
     setActivePinia(pinia);
 
-    mount(AddEditPipeDialog, { global: { plugins: [pinia] } });
+    mount(AddEditPipeDialog, { global: { plugins: [pinia, createTestI18n()] } });
 
     expect(document.body.textContent).not.toContain('Add Pipe Source');
     expect(document.body.textContent).not.toContain('Edit Pipe Source');
@@ -71,7 +72,7 @@ describe('AddEditPipeDialog.vue', () => {
     const pinia = createPinia();
     setActivePinia(pinia);
 
-    const wrapper = mount(AddEditPipeDialog, { global: { plugins: [pinia] }, attachTo: document.body });
+    const wrapper = mount(AddEditPipeDialog, { global: { plugins: [pinia, createTestI18n()] }, attachTo: document.body });
     (wrapper.vm as any).openAdd();
     await nextTick();
 
@@ -85,7 +86,7 @@ describe('AddEditPipeDialog.vue', () => {
     const pinia = createPinia();
     setActivePinia(pinia);
 
-    const wrapper = mount(AddEditPipeDialog, { global: { plugins: [pinia] }, attachTo: document.body });
+    const wrapper = mount(AddEditPipeDialog, { global: { plugins: [pinia, createTestI18n()] }, attachTo: document.body });
     (wrapper.vm as any).openEdit(samplePipe);
     await nextTick();
 
@@ -101,7 +102,7 @@ describe('AddEditPipeDialog.vue', () => {
     const store = usePipeSourcesStore();
     store.createPipe = vi.fn().mockResolvedValue({ ...samplePipe, id: 'p2' });
 
-    const wrapper = mount(AddEditPipeDialog, { global: { plugins: [pinia] }, attachTo: document.body });
+    const wrapper = mount(AddEditPipeDialog, { global: { plugins: [pinia, createTestI18n()] }, attachTo: document.body });
     (wrapper.vm as any).openAdd();
     await nextTick();
 
@@ -133,7 +134,7 @@ describe('AddEditPipeDialog.vue', () => {
     store.pipes = [samplePipe];
     store.updatePipe = vi.fn().mockResolvedValue({ ...samplePipe, name: 'Renamed' });
 
-    const wrapper = mount(AddEditPipeDialog, { global: { plugins: [pinia] }, attachTo: document.body });
+    const wrapper = mount(AddEditPipeDialog, { global: { plugins: [pinia, createTestI18n()] }, attachTo: document.body });
     (wrapper.vm as any).openEdit(samplePipe);
     await nextTick();
 
@@ -157,7 +158,7 @@ describe('AddEditPipeDialog.vue', () => {
     store.pipes = [samplePipe];
     store.updatePipe = vi.fn().mockResolvedValue({ ...samplePipe, url: 'https://example.com/changed.mp3' });
 
-    const wrapper = mount(AddEditPipeDialog, { global: { plugins: [pinia] }, attachTo: document.body });
+    const wrapper = mount(AddEditPipeDialog, { global: { plugins: [pinia, createTestI18n()] }, attachTo: document.body });
     (wrapper.vm as any).openEdit(samplePipe);
     await nextTick();
 
@@ -183,7 +184,7 @@ describe('AddEditPipeDialog.vue', () => {
     const uiStore = (await import('../../../stores/ui')).useUIStore();
     const toastSpy = vi.spyOn(uiStore, 'showToast');
 
-    const wrapper = mount(AddEditPipeDialog, { global: { plugins: [pinia] }, attachTo: document.body });
+    const wrapper = mount(AddEditPipeDialog, { global: { plugins: [pinia, createTestI18n()] }, attachTo: document.body });
     (wrapper.vm as any).openAdd();
     await nextTick();
 
@@ -209,7 +210,7 @@ describe('AddEditPipeDialog.vue', () => {
     const uiStore = (await import('../../../stores/ui')).useUIStore();
     const toastSpy = vi.spyOn(uiStore, 'showToast');
 
-    const wrapper = mount(AddEditPipeDialog, { global: { plugins: [pinia] }, attachTo: document.body });
+    const wrapper = mount(AddEditPipeDialog, { global: { plugins: [pinia, createTestI18n()] }, attachTo: document.body });
     (wrapper.vm as any).openAdd();
     await nextTick();
 
@@ -236,7 +237,7 @@ describe('AddEditPipeDialog.vue', () => {
     const pinia = createPinia();
     setActivePinia(pinia);
 
-    const wrapper = mount(AddEditPipeDialog, { global: { plugins: [pinia] }, attachTo: document.body });
+    const wrapper = mount(AddEditPipeDialog, { global: { plugins: [pinia, createTestI18n()] }, attachTo: document.body });
     (wrapper.vm as any).openAdd();
     await nextTick();
 

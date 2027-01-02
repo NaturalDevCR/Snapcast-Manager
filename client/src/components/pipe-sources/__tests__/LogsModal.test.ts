@@ -9,6 +9,7 @@ import { createPinia, setActivePinia } from 'pinia';
 import { nextTick } from 'vue';
 import LogsModal from '../LogsModal.vue';
 import { usePipeSourcesStore, type PipeSource } from '../../../stores/pipeSources';
+import { createTestI18n } from '../../../test/mountView';
 
 // @headlessui/vue's Dialog teleports its rendered markup into a real
 // `document.body` node, outside the mounted wrapper's own DOM subtree.
@@ -36,7 +37,7 @@ describe('LogsModal.vue', () => {
     const pinia = createPinia();
     setActivePinia(pinia);
 
-    mount(LogsModal, { global: { plugins: [pinia] } });
+    mount(LogsModal, { global: { plugins: [pinia, createTestI18n()] } });
 
     expect(document.body.textContent).not.toContain('Logs —');
   });
@@ -49,7 +50,7 @@ describe('LogsModal.vue', () => {
     let resolveLogs!: (value: string) => void;
     store.getLogs = vi.fn(() => new Promise<string>((resolve) => { resolveLogs = resolve; }));
 
-    const wrapper = mount(LogsModal, { global: { plugins: [pinia] } });
+    const wrapper = mount(LogsModal, { global: { plugins: [pinia, createTestI18n()] } });
 
     (wrapper.vm as any).open(samplePipe);
     await nextTick();
@@ -75,7 +76,7 @@ describe('LogsModal.vue', () => {
     const store = usePipeSourcesStore();
     store.getLogs = vi.fn().mockResolvedValue('');
 
-    const wrapper = mount(LogsModal, { global: { plugins: [pinia] } });
+    const wrapper = mount(LogsModal, { global: { plugins: [pinia, createTestI18n()] } });
     (wrapper.vm as any).open({ ...samplePipe, type: 'mpd', name: 'Living Room' });
     await nextTick();
     await nextTick();
@@ -89,7 +90,7 @@ describe('LogsModal.vue', () => {
     const store = usePipeSourcesStore();
     store.getLogs = vi.fn().mockRejectedValue(new Error('boom'));
 
-    const wrapper = mount(LogsModal, { global: { plugins: [pinia] } });
+    const wrapper = mount(LogsModal, { global: { plugins: [pinia, createTestI18n()] } });
     (wrapper.vm as any).open(samplePipe);
     await nextTick();
     await nextTick();
@@ -110,7 +111,7 @@ describe('LogsModal.vue', () => {
     const store = usePipeSourcesStore();
     store.getLogs = vi.fn().mockResolvedValue('some logs');
 
-    const wrapper = mount(LogsModal, { global: { plugins: [pinia] } });
+    const wrapper = mount(LogsModal, { global: { plugins: [pinia, createTestI18n()] } });
     (wrapper.vm as any).open(samplePipe);
     await nextTick();
     await nextTick();
