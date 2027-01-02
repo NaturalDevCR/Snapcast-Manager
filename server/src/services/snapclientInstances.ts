@@ -25,7 +25,7 @@ import { randomUUID } from 'crypto';
 import * as path from 'path';
 import db from '../database';
 import { logger } from '../logger';
-import { directiveValues, unprivilegedUserExists, UNPRIVILEGED_GROUP, UNPRIVILEGED_USER } from '../platform/unitFile';
+import { directiveValues, unitText, unprivilegedUserExists, UNPRIVILEGED_GROUP, UNPRIVILEGED_USER } from '../platform/unitFile';
 import { run, needsSudo, ExecError } from '../platform/exec';
 import {
   control as systemdControl,
@@ -153,7 +153,7 @@ function rowToInstance(r: any): StoredInstance {
 
 /**
  * Notes and output mode for a create (row = null) or update. Validated
- * here because PUT /:id has no schema. A legacy instance can only use mono
+ * here so every caller gets the same check. A legacy instance can only use mono
  * or balanced when its saved name is a plain card/device (hw:CARD=A,DEV=0).
  */
 function chooseExtras(
@@ -179,7 +179,7 @@ function chooseExtras(
  * snapclient-launch.sh split on spaces: "Pool -> General" would reach
  * snapclient as three arguments and it exits with "Unknown command line
  * argument: '->'". Quotes, `$`, backslashes and control characters would
- * break the env file itself. Validated here because PUT /:id has no schema.
+ * break the env file itself. Validated here so every caller gets the same check.
  */
 function singleArgument(value: unknown, label: string): string {
   const text = typeof value === 'string' ? value.trim() : null;
@@ -234,7 +234,7 @@ export function buildServiceContent(instance: StoredInstance, route: DspRoute | 
     // its state file; Preserve keeps it after a failure so the panel can
     // show why the instance is not playing.
     return `[Unit]
-Description=Snapcast client - ${instance.name}
+Description=Snapcast client - ${unitText(instance.name)}
 After=network-online.target sound.target
 Wants=network-online.target
 
@@ -260,7 +260,7 @@ WantedBy=multi-user.target
 `;
   }
   return `[Unit]
-Description=Snapcast client - ${instance.name}
+Description=Snapcast client - ${unitText(instance.name)}
 After=network-online.target sound.target
 Wants=network-online.target
 
@@ -295,7 +295,7 @@ export function buildEnvContent(instance: StoredInstance, route: DspRoute | null
     const opts = `-h ${instance.host} -p ${instance.port} --hostID ${hostId} --instance ${instance.instanceNum}`;
     // Stereo adds no line, so existing env files stay byte for byte the same.
     const mode = instance.outputMode !== 'stereo' ? `SNAPCLIENT_OUTPUT_MODE="${instance.outputMode}"\n` : '';
-    return `# Snapclient instance: ${instance.name}\nSNAPCLIENT_OPTS="${opts}"\nSNAPCLIENT_OUTPUT_PATH="${instance.outputPath}"\nSNAPCLIENT_OUTPUT_DEV="${instance.outputDev}"\n${mode}`;
+    return `# Snapclient instance: ${unitText(instance.name)}\nSNAPCLIENT_OPTS="${opts}"\nSNAPCLIENT_OUTPUT_PATH="${instance.outputPath}"\nSNAPCLIENT_OUTPUT_DEV="${instance.outputDev}"\n${mode}`;
   }
   // With DSP the snapclient plays plain stereo into the loopback; the
   // output mode is applied to CamillaDSP's output instead (services/dsp.ts).
@@ -304,7 +304,7 @@ export function buildEnvContent(instance: StoredInstance, route: DspRoute | null
     : (pcmForMode(instance.soundcard, instance.outputMode) ?? instance.soundcard);
   let opts = `-h ${instance.host} -p ${instance.port} -s ${soundcard} --hostID ${hostId} --instance ${instance.instanceNum}`;
   if (route) opts += ` --sampleformat ${route.samplerate}:32:* --latency ${route.latencyMs}`;
-  return `# Snapclient instance: ${instance.name}\nSNAPCLIENT_OPTS="${opts}"\n`;
+  return `# Snapclient instance: ${unitText(instance.name)}\nSNAPCLIENT_OPTS="${opts}"\n`;
 }
 
 export function envFilePath(id: string): string {
@@ -642,7 +642,14 @@ export class SnapclientInstanceService {
       ...extras,
     };
 
-    await this.writeFiles(instance);
+    try {
+      await this.writeFiles(instance);
+    } catch (err) {
+      // Otherwise the zone stays listed without a unit, holding its output.
+      db.prepare('DELETE FROM snapclient_instances WHERE id = ?').run(id);
+      await this.removeFiles(id);
+      throw err;
+    }
     const unit = unitName(id);
     assertValidUnitName(unit);
     await systemdControl(unit, 'enable').catch(() => {});

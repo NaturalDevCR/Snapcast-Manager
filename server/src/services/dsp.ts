@@ -28,7 +28,7 @@ import {
   type SystemdAction,
 } from '../platform/systemd';
 import { installPrivilegedFile, readTextFile } from '../platform/files';
-import { UNPRIVILEGED_GROUP, UNPRIVILEGED_USER } from '../platform/unitFile';
+import { unitText, UNPRIVILEGED_GROUP, UNPRIVILEGED_USER } from '../platform/unitFile';
 import { snapclientInstanceService, buildEnvContent, envFilePath, isPhysical } from './snapclientInstances';
 import { LAUNCHER_PATH, pcmForMode } from './snapclientOutputs';
 import { camillaDspService } from './camilladsp';
@@ -108,7 +108,7 @@ RestartPreventExitStatus=2 3`
 Restart=always
 RestartSec=2`;
   return `[Unit]
-Description=CamillaDSP - ${instance.name}
+Description=CamillaDSP - ${unitText(instance.name)}
 After=sound.target
 Before=snapclient-manager-${instance.id}.service
 

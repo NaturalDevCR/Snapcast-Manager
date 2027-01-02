@@ -3,22 +3,20 @@
 // checks. See schemas/pipeSources.ts's header comment for the placement
 // rationale (server/src/schemas/) and preservation policy -- the same
 // applies here.
-//
-// Scope note: only the three endpoints that had a pre-existing inline
-// check are migrated (create instance, set ALSA volume, control-by-action)
-// -- PUT /:id (update) had NO validation at all before this task (the raw
-// body went straight to snapclientInstanceService.updateInstance()) and is
-// intentionally left unvalidated here too, matching this task's policy of
-// migrating existing checks rather than inventing new ones on an
-// unrelated endpoint (see task-23-report.md). Its client store method
-// still adopts the shared `UpdateSnapclientInstanceInput` type for
-// compile-time typing.
 import { z } from 'zod';
+import { displayName } from './common';
 import type {
   ControlSnapclientInstanceParams,
   CreateSnapclientInstanceInput,
   TestOutputToneInput,
 } from '@shared/snapclientInstances';
+
+/** An ALSA device name. It goes unquoted into SNAPCLIENT_OPTS. */
+const soundcardSchema = z
+  .string()
+  .regex(/^[^\s\p{C}"'\\$`]+$/u, 'soundcard cannot contain spaces, quotes, $ or backslashes');
+
+const portSchema = z.number().int().min(1, 'port must be 1-65535').max(65535, 'port must be 1-65535');
 
 const outputModeSchema = z.enum(['stereo', 'mono', 'balanced']);
 
@@ -32,10 +30,10 @@ const outputModeSchema = z.enum(['stereo', 'mono', 'balanced']);
 // unchanged: an explicit falsy port, e.g. 0, also falls back.
 export const createSnapclientInstanceBodySchema = z
   .object({
-    name: z.string().min(1, 'name and an output are required'),
+    name: displayName('name and an output are required'),
     host: z.string().optional(),
-    port: z.number().optional(),
-    soundcard: z.string().min(1).optional(),
+    port: z.union([z.literal(0), portSchema]).optional(),
+    soundcard: soundcardSchema.optional(),
     outputPath: z.string().min(1).optional(),
     outputDev: z.number().int().min(0).optional(),
     confirmedTone: z.boolean().optional(),
@@ -60,6 +58,16 @@ export const createSnapclientInstanceBodySchema = z
       outputMode: raw.outputMode,
     })
   );
+
+// ---- PUT /api/snapclient-instances/:id ----
+//
+// Only the fields the service does not check itself. A client may send back
+// a whole instance from GET, so unknown keys and nulls pass through.
+export const updateSnapclientInstanceBodySchema = z.looseObject({
+  name: displayName('name is required').nullish(),
+  port: portSchema.nullish(),
+  soundcard: soundcardSchema.nullish(),
+});
 
 // ---- POST /api/snapclient-instances/outputs/tone ----
 export const testOutputToneBodySchema: z.ZodSchema<TestOutputToneInput> = z.object({
