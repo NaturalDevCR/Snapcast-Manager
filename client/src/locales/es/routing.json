@@ -32,5 +32,18 @@
   "noSourceZonesHint": "Elige una fuente o arrastra un cable hasta una de estas zonas.",
   "unusedSources": "Fuentes que no suenan en ninguna zona",
   "filterLabel": "Filtrar fuentes y zonas",
-  "noMatches": "Nada coincide con “{query}”."
+  "noMatches": "Nada coincide con “{query}”.",
+  "unavailable": "Snapserver no responde",
+  "unavailableHint": "Las zonas vuelven solas en cuanto el servicio snapserver esté en marcha.",
+  "adjustClient": "Ajustar {name}",
+  "latency": "Latencia (ms)",
+  "latencyValue": "{ms} ms",
+  "latencyHint": "Súbela si este parlante suena atrasado respecto a los demás, bájala si suena adelantado. Snapserver la limita a su búfer.",
+  "zone": "Zona",
+  "zoneHint": "Los parlantes de una misma zona comparten fuente, nombre y silencio.",
+  "ownZone": "Una zona propia",
+  "forget": "Olvidar parlante",
+  "forgetHint": "¿Ya no existe? Snapserver guarda los parlantes desconectados hasta que los quites.",
+  "forgetTitle": "¿Olvidar {name}?",
+  "forgetMessage": "Snapserver descarta su nombre, volumen, latencia y zona. Si se conecta de nuevo, empieza como un parlante nuevo."
 }

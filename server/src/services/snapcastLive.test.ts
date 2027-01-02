@@ -295,7 +295,7 @@ test('an unrecognized notification method falls back to a full refetch', async (
   await openLatest();
   assert.equal(fetchStatusCallCount(), 1);
 
-  await notify('Client.OnLatencyChanged', { id: 'client1', latency: 5 });
+  await notify('Group.OnSomethingNew', { id: 'group1' });
 
   assert.equal(fetchStatusCallCount(), 2);
   assert.equal(client.getCachedStatus()!.server.server.version, 'refetched-2');
@@ -548,4 +548,35 @@ test('an unexpected exception thrown while applying a precise merge is caught, l
   assert.match(errors[0], /unexpected error applying Client\.OnVolumeChanged/);
   // The refetch (baseStatus()) restored a valid, uncorrupted cache.
   assert.deepEqual(client.getCachedStatus(), baseStatus());
+});
+
+test('Client.OnLatencyChanged: precise merge, no refetch', async () => {
+  const t = newTestClient();
+  t.client.start();
+  await t.openLatest();
+  await t.notify('Client.OnLatencyChanged', { id: 'client1', latency: 120 });
+  assert.equal(t.client.getCachedStatus()!.server.groups[0].clients[0].config.latency, 120);
+  assert.equal(t.fetchStatusCallCount(), 1);
+});
+
+test('losing the connection clears the cached status and tells listeners', async () => {
+  const t = newTestClient();
+  const updates: unknown[] = [];
+  t.client.on('update', status => updates.push(status));
+  t.client.start();
+  await t.openLatest();
+  t.wsInstances[0].emit('close');
+  assert.equal(t.client.getCachedStatus(), null);
+  assert.deepEqual(updates.map(u => u === null), [false, true]);
+});
+
+test('a status that arrives after its connection closed is ignored', async () => {
+  let finish!: (status: any) => void;
+  const t = newTestClient({ fetchStatus: () => new Promise(resolve => { finish = resolve; }) });
+  t.client.start();
+  await t.openLatest();
+  t.wsInstances[0].emit('close');
+  finish(baseStatus());
+  await new Promise(r => setImmediate(r));
+  assert.equal(t.client.getCachedStatus(), null);
 });
