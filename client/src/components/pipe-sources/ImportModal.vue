@@ -20,6 +20,7 @@
 // store) and `uiStore` (the UI/toast store) directly, no prop-drilling
 // needed for either.
 import { ref, computed } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { Dialog, DialogPanel, TransitionChild, TransitionRoot } from '@headlessui/vue';
 import {
   usePipeSourcesStore,
@@ -30,6 +31,9 @@ import {
 import { useUIStore } from '../../stores/ui';
 import EmptyState from '../ui/EmptyState.vue';
 
+const emit = defineEmits<{ imported: [{ snapserverConfigChanged: boolean }] }>();
+
+const { t } = useI18n({ useScope: 'global' });
 const store = usePipeSourcesStore();
 const uiStore = useUIStore();
 
@@ -71,7 +75,7 @@ async function open() {
       };
     }
   } catch (err: any) {
-    uiStore.showToast(err.message || 'Discovery failed', 'error');
+    uiStore.showToast(err.message || t('pipeSources.discoveryFailed'), 'error');
   } finally {
     discovering.value = false;
   }
@@ -81,7 +85,7 @@ async function adoptPipe(d: DiscoveredPipe) {
   const f = importForms.value[d.fifoPath];
   if (!f) return;
   if (f.type === 'radio' && !f.url.trim()) {
-    uiStore.showToast('Stream URL is required for Radio sources', 'error');
+    uiStore.showToast(t('pipeSources.urlRequired'), 'error');
     return;
   }
   f.adopting = true;
@@ -97,12 +101,15 @@ async function adoptPipe(d: DiscoveredPipe) {
       idleThreshold: d.idleThreshold,
       enabled: true,
       existingServiceName: d.existingService?.name,
+      fifoPath: d.fifoPath,
     };
-    await store.adoptPipe(input);
+    const pipe = await store.adoptPipe(input);
+    // An imported source keeps its FIFO only when the path already matches.
+    emit('imported', { snapserverConfigChanged: pipe.fifoPath !== d.fifoPath });
     f.adopted = true;
-    uiStore.showToast(`${d.name} imported`, 'success');
+    uiStore.showToast(t('pipeSources.importedToast', { name: d.name }), 'success');
   } catch (err: any) {
-    uiStore.showToast(err.message || 'Import failed', 'error');
+    uiStore.showToast(err.message || t('pipeSources.importFailed'), 'error');
   } finally {
     f.adopting = false;
   }
@@ -147,10 +154,10 @@ defineExpose({ open });
           <DialogPanel class="bg-brand-surface border border-line rounded-xl w-full max-w-2xl shadow-2xl mb-8">
         <div class="flex items-center justify-between px-6 py-4 border-b border-line">
           <div>
-            <h3 class="text-base font-bold text-text-main">Import Existing Pipe Sources</h3>
-            <p class="text-xs text-text-muted mt-0.5">Discovers unmanaged <code class="bg-inset px-1 rounded">pipe://</code> sources in snapserver.conf and adopts them.</p>
+            <h3 class="text-base font-bold text-text-main">{{ t('pipeSources.importTitle') }}</h3>
+            <p class="text-xs text-text-muted mt-0.5">{{ t('pipeSources.importSubtitle') }}</p>
           </div>
-          <button @click="showImportModal = false" class="text-text-muted hover:text-text-main transition min-w-[40px] min-h-[40px] flex items-center justify-center" aria-label="Close import dialog">
+          <button @click="showImportModal = false" class="text-text-muted hover:text-text-main transition min-w-[40px] min-h-[40px] flex items-center justify-center" :aria-label="t('pipeSources.importCloseLabel')">
             <span class="material-symbols-outlined">close</span>
           </button>
         </div>
@@ -158,14 +165,14 @@ defineExpose({ open });
         <div class="p-6 space-y-4">
           <div v-if="discovering" class="text-center py-8 text-text-muted text-sm">
             <span class="material-symbols-outlined animate-spin inline-block mr-2 text-[1.2rem]">refresh</span>
-            Scanning snapserver config…
+            {{ t('pipeSources.importScanning') }}
           </div>
           <div v-else-if="discovered.length === 0" class="text-sm">
-            <EmptyState icon="check_circle" title="No unmanaged pipe:// sources found" />
+            <EmptyState icon="check_circle" :title="t('pipeSources.importNone')" />
           </div>
           <div v-else-if="pendingDiscovered.length === 0" class="text-center py-8 text-text-muted text-sm">
             <span class="material-symbols-outlined text-3xl block mb-2 text-success">check_circle</span>
-            All discovered sources have been imported.
+            {{ t('pipeSources.importAllDone') }}
           </div>
 
           <div v-for="{ d, f } in discoveredWithForms" :key="d.fifoPath" class="border border-line rounded-lg overflow-hidden">
@@ -177,14 +184,14 @@ defineExpose({ open });
                   <span :class="['px-2 py-0.5 rounded-full text-[10px] font-semibold', f.type === 'mpd' ? 'bg-info/20 text-info' : 'bg-brand-primary/20 text-brand-primary-text']">
                     {{ f.type === 'mpd' ? 'MPD' : 'Radio' }}
                   </span>
-                  <span v-if="f.adopted" class="text-xs text-success font-medium">Imported</span>
+                  <span v-if="f.adopted" class="text-xs text-success font-medium">{{ t('pipeSources.importDone') }}</span>
                 </div>
                 <span class="text-xs font-mono text-text-muted">{{ d.fifoPath }}</span>
               </div>
               <div v-if="d.existingService" class="text-right">
                 <span class="text-xs text-text-muted">{{ d.existingService.name }}</span>
                 <span :class="['ml-2 px-1.5 py-0.5 rounded text-[10px] font-semibold', d.existingService.isActive ? 'bg-success/20 text-success' : 'bg-line text-text-main']">
-                  {{ d.existingService.isActive ? 'active' : 'inactive' }}
+                  {{ d.existingService.isActive ? t('pipeSources.importUnitActive') : t('pipeSources.importUnitInactive') }}
                 </span>
               </div>
             </div>
@@ -206,10 +213,10 @@ defineExpose({ open });
               <!-- Radio fields -->
               <template v-if="f.type === 'radio'">
                 <div>
-                  <label class="block text-xs text-text-muted mb-1">Stream URL <span class="text-danger">*</span></label>
+                  <label class="block text-xs text-text-muted mb-1">{{ t('pipeSources.importUrl') }} <span class="text-danger">*</span></label>
                   <input v-model="f.url" type="url" placeholder="https://…/radio.mp3"
                     class="w-full bg-inset border border-line rounded px-3 py-2 text-sm text-text-main font-mono focus:border-brand-primary focus:outline-none" />
-                  <p v-if="d.existingService?.url" class="text-[10px] text-text-muted mt-1">Auto-detected from existing service.</p>
+                  <p v-if="d.existingService?.url" class="text-[10px] text-text-muted mt-1">{{ t('pipeSources.importUrlDetected') }}</p>
                 </div>
                 <div class="flex flex-wrap gap-x-4 gap-y-2 items-center">
                   <label class="flex items-center gap-1.5 cursor-pointer text-xs text-text-main">
@@ -234,14 +241,14 @@ defineExpose({ open });
 
               <!-- MPD info -->
               <div v-else class="text-xs text-info bg-info/5 border border-info/20 rounded p-3">
-                This FIFO was detected in mpd.conf. It will be registered as an MPD source — no service changes needed.
+                {{ t('pipeSources.importMpdHint') }}
               </div>
 
               <div class="flex justify-end">
                 <button @click="adoptPipe(d)" :disabled="f.adopting"
                   class="px-4 py-2 bg-brand-primary hover:bg-brand-primary text-white text-sm rounded font-medium transition disabled:opacity-50 flex items-center gap-2">
                   <span v-if="f.adopting" class="material-symbols-outlined animate-spin text-[1rem]">refresh</span>
-                  {{ f.adopting ? 'Importing…' : 'Import' }}
+                  {{ f.adopting ? t('pipeSources.importing') : t('pipeSources.import') }}
                 </button>
               </div>
             </div>
@@ -250,7 +257,7 @@ defineExpose({ open });
 
             <div class="px-6 py-4 border-t border-line flex justify-end">
               <button @click="showImportModal = false" class="px-4 py-2 border border-line bg-inset text-text-main rounded hover:bg-line text-sm transition">
-                Close
+                {{ t('pipeSources.close') }}
               </button>
             </div>
           </DialogPanel>

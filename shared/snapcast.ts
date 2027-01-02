@@ -30,6 +30,8 @@ export interface SnapcastClientHost {
 
 export interface SnapcastClientConfig {
   name: string;
+  /** Milliseconds this client plays ahead, to make up for its output's own delay. */
+  latency?: number;
   volume: SnapcastClientVolume;
 }
 
@@ -38,6 +40,7 @@ export interface SnapcastClient {
   host: SnapcastClientHost;
   config: SnapcastClientConfig;
   connected: boolean;
+  lastSeen?: { sec: number; usec: number };
 }
 
 export interface SnapcastStreamUri {

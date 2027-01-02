@@ -78,7 +78,8 @@ export function parseHwParams(text: string): PcmStream | null {
   };
 }
 
-const UNIT_IN_CGROUP = /\/snapclient-manager-([A-Za-z0-9_-]+)\.service(?:\/|$)/m;
+// With DSP on, CamillaDSP holds the card from the zone's own `-dsp` unit.
+const UNIT_IN_CGROUP = /\/snapclient-manager-([A-Za-z0-9_-]+?)(?:-dsp)?\.service(?:\/|$)/m;
 
 /** Instance id when the cgroup belongs to one of our units (launcher children included). */
 export function instanceIdFromCgroup(text: string): string | null {

@@ -257,8 +257,13 @@ export class LevelStream {
   private async run(handlers: LevelStreamHandlers): Promise<void> {
     while (!this.stopped) {
       try {
-        this.conn = await CamillaConnection.open(this.port);
-        if (this.stopped) break;
+        const conn = await CamillaConnection.open(this.port);
+        if (this.stopped) {
+          // stop() ran while this was opening and had nothing to close yet.
+          conn.close();
+          break;
+        }
+        this.conn = conn;
         let lastState = 0;
         while (!this.stopped) {
           const raw = await this.conn.send<RawLevels>('GetSignalLevels');

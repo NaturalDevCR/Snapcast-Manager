@@ -38,9 +38,9 @@ const jsonError = ref('');
 let statsInterval: any = null;
 
 onMounted(async () => {
+  startPolling();
   await watchdogStore.fetchWatchdogs();
   sources.value = await watchdogStore.fetchSources();
-  startPolling();
 });
 
 onUnmounted(() => {

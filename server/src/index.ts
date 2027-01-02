@@ -59,13 +59,8 @@ const SHUTDOWN_TIMEOUT_MS = 10_000;
 // `<link rel="stylesheet" href="/assets/...">`), not inline <script>/<style>
 // tags, so the default script-src/style-src 'self' already covers them.
 //
-// The one deliberate carve-out: `client/index.html` still loads Google
-// Fonts (Inter + Material Symbols) directly from fonts.googleapis.com /
-// fonts.gstatic.com (see that file's <link> tags). Stage 2 of the
-// hardening plan self-hosts those fonts instead; until that lands,
-// style-src/font-src must explicitly allow just those two hosts -- no
-// other external host is allowed beyond them. Tighten this back to
-// helmet's plain defaults once fonts are self-hosted.
+// Fonts are self-hosted too (client/src/fonts.css), so no external host is
+// allowed anywhere.
 // HTTP and optional local HTTPS use different ports on the same host.
 // Keep relative assets on the requested protocol. HSTS covers every port,
 // so omit that header on the native TLS listener only. Leave proxy policy
@@ -75,8 +70,8 @@ app.use(
     contentSecurityPolicy: {
       directives: {
         ...helmet.contentSecurityPolicy.getDefaultDirectives(),
-        'style-src': ["'self'", 'https://fonts.googleapis.com'],
-        'font-src': ["'self'", 'https://fonts.gstatic.com'],
+        'style-src': ["'self'"],
+        'font-src': ["'self'"],
         'upgrade-insecure-requests': null,
       },
     },
@@ -96,6 +91,13 @@ if (process.env.NODE_ENV !== 'production') {
 // Task 15: bound the JSON body size (was unbounded express.json()) so a
 // client can't force the process to buffer an arbitrarily large request body.
 app.use(express.json({ limit: '1mb' }));
+// Express 5 leaves req.body undefined when a request has no JSON body, and
+// every handler that destructures it would then answer 500 instead of its
+// own "x is required".
+app.use((req, _res, next) => {
+  req.body ??= {};
+  next();
+});
 
 // Task 64 (Stage 5, item 5.7): per-endpoint error-count metrics, backing
 // GET /api/health/detail's new `metrics.errorsByEndpoint` field. Registered
@@ -145,6 +147,12 @@ app.use('/api', (req, res) => {
 
 // Serve frontend static files
 app.use(express.static(path.join(__dirname, '../../client/dist')));
+
+// A hashed asset that is gone belongs to the build before an update. It must
+// be a 404: the SPA shell would reach the browser as JavaScript.
+app.use('/assets', (_req, res) => {
+  res.sendStatus(404);
+});
 
 // SPA Fallback - Path-less middleware for Express 5 compatibility
 app.use((req, res) => {
@@ -225,7 +233,13 @@ async function start(): Promise<void> {
   snapcastLive.start();
   await restoreCalibrationPlayback().catch(err => log.error({ err }, 'Failed to restore calibration streams'));
 
-  const server = app.listen(PORT, () => {
+  const server = app.listen(PORT, err => {
+    if (err) {
+      // Express 5 reports a failed listen (port in use, say) here instead of
+      // throwing. Exit so systemd shows the failure and retries.
+      log.fatal({ err }, `Could not listen on port ${PORT}`);
+      process.exit(1);
+    }
     log.info(`Server running on http://localhost:${PORT}`);
   });
 

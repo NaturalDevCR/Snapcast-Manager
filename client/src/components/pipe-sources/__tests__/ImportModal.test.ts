@@ -8,6 +8,7 @@ import { createPinia, setActivePinia } from 'pinia';
 import { nextTick } from 'vue';
 import ImportModal from '../ImportModal.vue';
 import { usePipeSourcesStore, type DiscoveredPipe, type PipeSource } from '../../../stores/pipeSources';
+import { createTestI18n } from '../../../test/mountView';
 
 // @headlessui/vue's Dialog teleports its rendered markup into a real
 // `document.body` node, outside the mounted wrapper's own DOM subtree.
@@ -27,7 +28,7 @@ describe('ImportModal.vue', () => {
     const pinia = createPinia();
     setActivePinia(pinia);
 
-    mount(ImportModal, { global: { plugins: [pinia] } });
+    mount(ImportModal, { global: { plugins: [pinia, createTestI18n()] } });
 
     expect(document.body.textContent).not.toContain('Import Existing Pipe Sources');
   });
@@ -40,7 +41,7 @@ describe('ImportModal.vue', () => {
     let resolveDiscovery!: (value: DiscoveredPipe[]) => void;
     store.discoverPipes = vi.fn(() => new Promise<DiscoveredPipe[]>((resolve) => { resolveDiscovery = resolve; }));
 
-    const wrapper = mount(ImportModal, { global: { plugins: [pinia] } });
+    const wrapper = mount(ImportModal, { global: { plugins: [pinia, createTestI18n()] } });
     (wrapper.vm as any).open();
     await nextTick();
 
@@ -64,7 +65,7 @@ describe('ImportModal.vue', () => {
     const store = usePipeSourcesStore();
     store.discoverPipes = vi.fn().mockResolvedValue([]);
 
-    const wrapper = mount(ImportModal, { global: { plugins: [pinia] } });
+    const wrapper = mount(ImportModal, { global: { plugins: [pinia, createTestI18n()] } });
     (wrapper.vm as any).open();
     await nextTick();
     await nextTick();
@@ -89,7 +90,7 @@ describe('ImportModal.vue', () => {
     let resolveAdopt!: (value: PipeSource) => void;
     store.adoptPipe = vi.fn(() => new Promise<PipeSource>((resolve) => { resolveAdopt = resolve; }));
 
-    const wrapper = mount(ImportModal, { global: { plugins: [pinia] }, attachTo: document.body });
+    const wrapper = mount(ImportModal, { global: { plugins: [pinia, createTestI18n()] }, attachTo: document.body });
     (wrapper.vm as any).open();
     await nextTick();
     await nextTick();
@@ -111,15 +112,17 @@ describe('ImportModal.vue', () => {
         name: 'Kitchen Radio',
         type: 'radio',
         url: 'https://example.com/kitchen.mp3',
+        fifoPath: '/tmp/snapfifo_kitchen',
       })
     );
     expect(document.body.textContent).toContain('Importing…');
 
-    resolveAdopt({} as PipeSource);
+    resolveAdopt({ fifoPath: '/tmp/snapfifo_kitchen_radio' } as PipeSource);
     await nextTick();
     await nextTick();
 
     expect(document.body.textContent).toContain('Imported');
+    expect(wrapper.emitted('imported')).toEqual([[{ snapserverConfigChanged: true }]]);
   });
 
   it('refuses to adopt a radio source with no URL', async () => {
@@ -131,7 +134,7 @@ describe('ImportModal.vue', () => {
     const uiStore = (await import('../../../stores/ui')).useUIStore();
     const toastSpy = vi.spyOn(uiStore, 'showToast');
 
-    const wrapper = mount(ImportModal, { global: { plugins: [pinia] }, attachTo: document.body });
+    const wrapper = mount(ImportModal, { global: { plugins: [pinia, createTestI18n()] }, attachTo: document.body });
     (wrapper.vm as any).open();
     await nextTick();
     await nextTick();
@@ -157,7 +160,7 @@ describe('ImportModal.vue', () => {
     const store = usePipeSourcesStore();
     store.discoverPipes = vi.fn().mockResolvedValue([]);
 
-    const wrapper = mount(ImportModal, { global: { plugins: [pinia] } });
+    const wrapper = mount(ImportModal, { global: { plugins: [pinia, createTestI18n()] } });
     (wrapper.vm as any).open();
     await nextTick();
     await nextTick();

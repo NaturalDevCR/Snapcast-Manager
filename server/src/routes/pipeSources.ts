@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { pipeSourceService, getFifoPath, getSystemdServiceName } from '../services/pipeSources';
+import { pipeSourceService, PipeSourceInputError, getFifoPath, getSystemdServiceName } from '../services/pipeSources';
 import { authenticateToken } from '../auth';
 import { validate, ValidatedRequest } from '../middleware/validate';
 import {
@@ -21,15 +21,10 @@ const router = Router();
 
 router.use(authenticateToken);
 
-// Task 26, Part 3: pipeSourceService.create()/adopt() reject a name whose
-// slug would be empty, or that collides (after slugging) with an existing
-// pipe source's name -- see assertNoSlugCollision()'s docstring in
-// services/pipeSources.ts. Those are caller-input validation failures
-// (like adopt()'s existingServiceName mismatch below), not server errors,
-// so both POST routes below map them to 400 via this same substring check
-// rather than falling through to the generic 500.
-function isSlugValidationError(message: string): boolean {
-  return /has no alphanumeric characters|conflicting name already exists/.test(message);
+/** Rejected input is the caller's to fix (400); anything else is ours (500). */
+function errorStatus(err: any): number {
+  if (err instanceof PipeSourceInputError) return 400;
+  return err.message.includes('not found') ? 404 : 500;
 }
 
 // GET /api/pipe-sources
@@ -61,8 +56,7 @@ router.post('/', validate({ body: createPipeSourceBodySchema }), async (req, res
     const pipe = await pipeSourceService.create(data);
     res.json(pipe);
   } catch (err: any) {
-    const status = isSlugValidationError(err.message) ? 400 : 500;
-    res.status(status).json({ error: err.message });
+    res.status(errorStatus(err)).json({ error: err.message });
   }
 });
 
@@ -73,7 +67,7 @@ router.put('/:id', validate({ body: updatePipeSourceBodySchema }), async (req, r
     const pipe = await pipeSourceService.update(req.params.id, data);
     res.json(pipe);
   } catch (err: any) {
-    res.status(err.message.includes('not found') ? 404 : 500).json({ error: err.message });
+    res.status(errorStatus(err)).json({ error: err.message });
   }
 });
 
@@ -177,13 +171,7 @@ router.post('/adopt', validate({ body: adoptPipeSourceBodySchema }), async (req,
     const pipe = await pipeSourceService.adopt(data);
     res.json(pipe);
   } catch (err: any) {
-    // "existingServiceName does not match any discovered..." and the
-    // slug-validation errors below both mean the caller supplied something
-    // invalid -- 400, not a server error. The authoritative checks live in
-    // pipeSourceService.adopt() itself (see its docstring), not here; this
-    // only maps its errors to the right HTTP status.
-    const status = err.message.includes('existingServiceName') || isSlugValidationError(err.message) ? 400 : 500;
-    res.status(status).json({ error: err.message });
+    res.status(errorStatus(err)).json({ error: err.message });
   }
 });
 

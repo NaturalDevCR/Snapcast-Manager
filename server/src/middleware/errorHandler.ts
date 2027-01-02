@@ -22,6 +22,15 @@ export function errorHandler(err: unknown, req: Request, res: Response, next: Ne
     return;
   }
 
+  // body-parser reports a request it could not read (malformed JSON, body
+  // over the limit) as an error with a 4xx status and `expose: true`. That is
+  // the caller's mistake, and its message is safe to return.
+  const httpError = err as { status?: unknown; expose?: unknown; message?: string } | null;
+  if (httpError?.expose === true && typeof httpError.status === 'number' && httpError.status >= 400 && httpError.status < 500) {
+    res.status(httpError.status).json({ error: httpError.message });
+    return;
+  }
+
   // Always log the full error server-side, regardless of environment --
   // this is what makes this middleware useful as a backstop, not just a
   // generic-response wrapper.

@@ -110,6 +110,7 @@ const PRECISE_MERGE_METHODS = new Set([
   'Client.OnDisconnect',
   'Client.OnVolumeChanged',
   'Client.OnNameChanged',
+  'Client.OnLatencyChanged',
   'Group.OnStreamChanged',
   'Group.OnMute',
   'Group.OnNameChanged',
@@ -265,6 +266,12 @@ export class SnapcastLiveClient extends EventEmitter {
     ws.on('close', () => {
       this.ws = null;
       this.connected = false;
+      // Without the connection the cache is only history: keeping it made a
+      // stopped snapserver look like it was still playing.
+      if (this.cache) {
+        this.cache = null;
+        this.emit('update', null);
+      }
       if (!this.stopped) this.scheduleReconnect();
     });
   }
@@ -297,9 +304,11 @@ export class SnapcastLiveClient extends EventEmitter {
   }
 
   private refreshFullStatus(context: string): void {
+    const ws = this.ws;
     this.deps
       .fetchStatus()
       .then((result) => {
+        if (this.ws !== ws) return; // that connection is gone; the next one asks again
         this.cache = result;
         this.emit('update', this.cache);
       })
@@ -402,6 +411,12 @@ export class SnapcastLiveClient extends EventEmitter {
         const client = this.findClient(status, id);
         if (!client) return false;
         client.config.name = name;
+        return true;
+      }
+      case 'Client.OnLatencyChanged': {
+        const client = typeof params?.id === 'string' ? this.findClient(status, params.id) : undefined;
+        if (!client || typeof params.latency !== 'number') return false;
+        client.config.latency = params.latency;
         return true;
       }
       case 'Group.OnStreamChanged': {

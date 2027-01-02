@@ -90,3 +90,22 @@ doc_root = /usr/share/snapserver/snap-ctrl/dist`;
   assert.ok(out.includes('snapfifo_radio'));
   assert.ok(out.includes('doc_root = /usr/share/snapserver/snap-ctrl/dist'));
 });
+
+test('removing a source keeps another whose FIFO path only starts the same', () => {
+  const rock = 'pipe:///run/snapcast-manager/snapfifo_rock?name=Rock&codec=pcm';
+  const rock2 = 'pipe:///run/snapcast-manager/snapfifo_rock_2?name=Rock%202&codec=pcm';
+  const both = surgicallyAddStreamSource(surgicallyAddStreamSource(SAMPLE, rock), rock2);
+  const out = surgicallyRemoveStreamSourcesByFifo(both, '/run/snapcast-manager/snapfifo_rock');
+  assert.ok(!out.includes(`source = ${rock}\n`));
+  assert.ok(out.includes(`# Rock 2\nsource = ${rock2}`));
+});
+
+test('removing a source keeps a comment above it that is not its name', () => {
+  const content = '[stream]\n# keep me: buffer notes\nsource = pipe:///tmp/snapfifo_x?name=X&codec=pcm';
+  assert.equal(surgicallyRemoveStreamSourcesByFifo(content, '/tmp/snapfifo_x'), '[stream]\n# keep me: buffer notes');
+});
+
+test('surgicallyAddStreamSource accepts a name that is not valid percent-encoding', () => {
+  const out = surgicallyAddStreamSource('[stream]\n', 'pipe:///tmp/snapfifo_x?name=100% Jazz&codec=pcm');
+  assert.ok(out.includes('# 100% Jazz'));
+});

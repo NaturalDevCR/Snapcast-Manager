@@ -436,3 +436,22 @@ test('PATCH /api/auth/onboarding rejects step:-1 (out of range) with 400', async
   const { status } = await patchJson('/api/auth/onboarding', { step: -1 }, token);
   assert.equal(status, 400);
 });
+
+// ─── Wrong input is not an ended session ───────────────────────────────────
+
+test('POST /change-password answers 400, not 401, for a wrong current password', async () => {
+  clearRateLimitTable();
+  const { json: loginJson } = await postJson('/api/auth/login', { username: ADMIN_USERNAME, password: adminPassword });
+  const { status } = await postJson(
+    '/api/auth/change-password',
+    { currentPassword: 'not-the-password', newPassword: 'another-long-password' },
+    loginJson.token,
+  );
+  assert.equal(status, 400);
+});
+
+test('POST /login answers 400 when a field is not text', async () => {
+  clearRateLimitTable();
+  const { status } = await postJson('/api/auth/login', { username: { a: 1 }, password: 5 });
+  assert.equal(status, 400);
+});

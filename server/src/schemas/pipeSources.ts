@@ -16,6 +16,7 @@
 // tightening (rejects a non-string value that used to be silently
 // `String()`-coerced), not a loosening of anything.
 import { z } from 'zod';
+import { displayName } from './common';
 import type {
   AdoptPipeSourceInput,
   ControlPipeSourceInput,
@@ -67,7 +68,7 @@ const looseType = z.unknown().transform((v): PipeSourceType => (v === 'mpd' ? 'm
 // ---- POST /api/pipe-sources ----
 export const createPipeSourceBodySchema = z
   .object({
-    name: z.string().min(1, 'name is required'),
+    name: displayName('name is required'),
     type: looseType.optional(),
     url: z.unknown().optional(),
     reconnect: looseBoolean.optional(),
@@ -94,7 +95,7 @@ export const createPipeSourceBodySchema = z
     }
 
     return {
-      name: raw.name.trim(),
+      name: raw.name,
       type,
       url,
       reconnect: raw.reconnect ?? true,
@@ -119,9 +120,9 @@ export const createPipeSourceBodySchema = z
 // task, so this is new safety, not a removed check.
 export const updatePipeSourceBodySchema: z.ZodSchema<UpdatePipeSourceInput> = z
   .object({
-    name: z.string().min(1).optional(),
+    name: displayName('name is required').optional(),
     type: z.enum(['radio', 'mpd']).optional(),
-    url: z.string().optional(),
+    url: z.string().trim().optional(),
     reconnect: z.boolean().optional(),
     reconnectStreamed: z.boolean().optional(),
     reconnectAtEof: z.boolean().optional(),
@@ -134,7 +135,7 @@ export const updatePipeSourceBodySchema: z.ZodSchema<UpdatePipeSourceInput> = z
     // is exempt from the character-allowlist check (mpd-type pipes clear
     // their URL this way), but any other non-empty value is checked.
     if (raw.url !== undefined && raw.url !== '') {
-      const urlError = validateStreamUrl(raw.url.trim());
+      const urlError = validateStreamUrl(raw.url);
       if (urlError) {
         ctx.addIssue({ code: z.ZodIssueCode.custom, message: urlError, path: ['url'] });
       }
@@ -160,7 +161,7 @@ export const setPipeSourceConfigBodySchema: z.ZodSchema<SetPipeSourceConfigInput
 // only the url-format check when a url is present. Preserved exactly.
 export const adoptPipeSourceBodySchema = z
   .object({
-    name: z.string().min(1, 'name is required'),
+    name: displayName('name is required'),
     type: looseType.optional(),
     url: z.unknown().optional(),
     reconnect: looseBoolean.optional(),
@@ -170,6 +171,7 @@ export const adoptPipeSourceBodySchema = z
     idleThreshold: looseNumberWithFallback(15000).optional(),
     enabled: looseBoolean.optional(),
     existingServiceName: z.string().optional(),
+    fifoPath: z.string().optional(),
   })
   .transform((raw, ctx): AdoptPipeSourceInput => {
     const url = raw.url ? String(raw.url).trim() : '';
@@ -182,7 +184,7 @@ export const adoptPipeSourceBodySchema = z
     }
 
     return {
-      name: raw.name.trim(),
+      name: raw.name,
       type: raw.type ?? 'radio',
       url,
       reconnect: raw.reconnect ?? true,
@@ -192,5 +194,6 @@ export const adoptPipeSourceBodySchema = z
       idleThreshold: raw.idleThreshold ?? 15000,
       enabled: raw.enabled ?? true,
       existingServiceName: raw.existingServiceName || undefined,
+      fifoPath: raw.fifoPath || undefined,
     };
   });

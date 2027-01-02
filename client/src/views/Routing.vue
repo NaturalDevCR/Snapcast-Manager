@@ -6,6 +6,7 @@ import Skeleton from '../components/ui/Skeleton.vue';
 import PageHeader from '../components/ui/PageHeader.vue';
 import Button from '../components/ui/Button.vue';
 import EmptyState from '../components/ui/EmptyState.vue';
+import SpeakerRow from '../components/routing/SpeakerRow.vue';
 import MatrixSource from '../components/routing/MatrixSource.vue';
 import { useSnapcastStore, type SnapcastGroup, type SnapcastStream } from '../stores/snapcast';
 import { useEventSource } from '../composables/useEventSource';
@@ -26,8 +27,6 @@ const snapcastStore = useSnapcastStore();
 // view polling `snapcastStore.fetchStatus()` on its own timer. The live/
 // reconnecting indicator below surfaces that connection's own status.
 const sse = useEventSource();
-const renamingClientId = ref<string | null>(null);
-const newClientName = ref('');
 const renamingGroupId = ref<string | null>(null);
 const newGroupName = ref('');
 
@@ -365,9 +364,7 @@ const routeZone = (groupId: string, streamId: string): boolean => {
     currentGroup.stream_id = streamId;
 
     // Send request to server (without blocking the UI cleanup)
-    snapcastStore.setGroupStream(groupId, streamId).catch(err => {
-        console.error("Failed to set stream, resetting optimistic update", err);
-    });
+    void snapcastStore.setGroupStream(groupId, streamId); // reads the real state back if this fails
     return true;
 };
 
@@ -402,16 +399,17 @@ const onZoneSourceChange = async (groupId: string, newStreamId: string | number)
     zoneCardRefs.value[groupId]?.querySelector<HTMLElement>('[aria-haspopup="listbox"]')?.focus({ preventScroll: true });
 };
 
-const startRename = (clientId: string, currentName: string) => {
-    renamingClientId.value = clientId;
-    newClientName.value = currentName;
-};
+const zoneOptions = computed(() =>
+    (snapcastStore.status?.groups || []).map((group) => ({ value: group.id, label: getZoneLabel(group) }))
+);
 
-const submitRename = async (clientId: string) => {
-    if (newClientName.value.trim()) {
-        await snapcastStore.setClientName(clientId, newClientName.value.trim());
-        renamingClientId.value = null;
-    }
+const moveSpeaker = async (clientId: string, groupId: string | null) => {
+    if (!(await snapcastStore.moveClient(clientId, groupId))) return;
+    // The speaker is listed under another zone now: open that one and go there.
+    const zone = snapcastStore.status?.groups.find((g) => g.clients.some((c) => c.id === clientId));
+    if (!zone) return;
+    expandedGroups.value = new Set(expandedGroups.value).add(zone.id);
+    await revealZone(zone.id);
 };
 
 const startGroupRename = (groupId: string, currentName: string, event: Event) => {
@@ -420,21 +418,13 @@ const startGroupRename = (groupId: string, currentName: string, event: Event) =>
     newGroupName.value = currentName || '';
 };
 
-const submitGroupRename = async (groupId: string) => {
-    if (newGroupName.value.trim()) {
-        await snapcastStore.setGroupName(groupId, newGroupName.value.trim());
-    }
+// Closed before sending: Enter and Escape both remove the input, and its blur
+// then finds the rename already over instead of sending it again.
+const submitGroupRename = (groupId: string) => {
+    if (renamingGroupId.value !== groupId) return;
     renamingGroupId.value = null;
-};
-
-const updateVolume = (client: any, event: Event) => {
-    const target = event.target as HTMLInputElement;
-    if (target) {
-        snapcastStore.setClientVolume(client.id, { 
-            percent: Number(target.value), 
-            muted: client.config.volume.muted 
-        });
-    }
+    const name = newGroupName.value.trim();
+    if (name) void snapcastStore.setGroupName(groupId, name);
 };
 </script>
 
@@ -460,7 +450,10 @@ const updateVolume = (client: any, event: Event) => {
       <div v-if="snapcastStore.loading && !snapcastStore.status" class="flex flex-col gap-3 w-full">
         <Skeleton v-for="n in 4" :key="n" variant="rect" height="84px" />
       </div>
-      <div v-else-if="!snapcastStore.loading && (!snapcastStore.status || snapcastStore.status.groups.length === 0)" class="rounded-2xl border border-dashed border-line bg-brand-surface/50">
+      <div v-else-if="!snapcastStore.status" class="rounded-2xl border border-dashed border-line bg-brand-surface/50">
+        <EmptyState icon="cloud_off" :title="t('routing.unavailable')" :description="t('routing.unavailableHint')" />
+      </div>
+      <div v-else-if="snapcastStore.status.groups.length === 0" class="rounded-2xl border border-dashed border-line bg-brand-surface/50">
         <EmptyState icon="speaker_group" :title="t('routing.noClusters')" :description="t('routing.noClustersHint')" />
       </div>
 
@@ -570,8 +563,8 @@ const updateVolume = (client: any, event: Event) => {
                           type="text"
                           v-model="newGroupName"
                           :aria-label="t('routing.renameZone', { name: getZoneLabel(group) })"
-                          @keyup.enter="submitGroupRename(group.id)"
-                          @keyup.esc="renamingGroupId = null"
+                          @keydown.enter="submitGroupRename(group.id)"
+                          @keydown.esc="renamingGroupId = null"
                           @blur="submitGroupRename(group.id)"
                           class="bg-brand-surface border border-brand-primary/50 outline-none rounded-lg px-2 py-1 text-sm text-text-main focus:ring-2 focus:ring-brand-primary/30 w-full max-w-48"
                           v-focus
@@ -642,53 +635,15 @@ const updateVolume = (client: any, event: Event) => {
                   <!-- Clients List (Expanded) -->
                   <transition name="slide">
                     <div v-if="expandedGroups.has(group.id)" class="border-t border-line bg-inset rounded-b-xl p-3 space-y-2 w-full overflow-hidden">
-                      <div v-for="client in group.clients" :key="client.id"
-                           class="p-3 rounded-xl bg-brand-surface border border-line flex flex-col @lg:flex-row items-start @lg:items-center justify-between gap-3 w-full group/client" :class="client.connected ? '' : 'opacity-70'">
-
-                        <!-- Client Detail -->
-                        <div class="flex items-center gap-4 min-w-0 w-full @lg:w-1/2">
-                          <div class="w-10 h-10 rounded-xl bg-inset border border-line flex items-center justify-center shrink-0 transition-colors"
-                               :class="client.connected ? 'text-text-main' : 'text-text-muted'">
-                            <span class="material-symbols-outlined text-[20px]">{{ client.config.name ? 'speaker' : 'smartphone' }}</span>
-                          </div>
-                          <div class="min-w-0 flex flex-col w-full">
-                            <div v-if="renamingClientId === client.id" class="flex items-center gap-2">
-                              <input type="text" v-model="newClientName" @keyup.enter="submitRename(client.id)" @blur="submitRename(client.id)"
-                                     class="bg-brand-surface border border-brand-primary/50 outline-none rounded-lg px-2 py-1 text-sm text-text-main focus:ring-2 focus:ring-brand-primary/30 w-full transition-all"
-                                     v-focus>
-                            </div>
-                            <div v-else @click="startRename(client.id, client.config.name || client.host.name)"
-                                 class="flex items-center gap-2 cursor-pointer group/name w-full">
-                              <span class="text-sm font-semibold text-text-main truncate group-hover/name:text-brand-primary transition-colors">
-                                {{ client.config.name || client.host.name || t('routing.unnamedClient') }}
-                              </span>
-                              <span class="material-symbols-outlined text-[14px] text-text-muted opacity-0 group-hover/name:opacity-100 transition-all">edit</span>
-                            </div>
-                            <div class="flex items-center gap-1.5 mt-0.5">
-                              <div class="w-1.5 h-1.5 rounded-full" :class="client.connected ? 'bg-success' : 'bg-danger'" aria-hidden="true"></div>
-                              <span class="text-[11px] text-text-muted truncate font-mono">{{ client.host.ip }}</span>
-                              <span v-if="!client.connected" class="text-[11px] font-semibold text-danger">· {{ t('routing.offline') }}</span>
-                            </div>
-                          </div>
-                        </div>
-
-                        <!-- Volume Controls -->
-                        <div class="flex items-center gap-3 w-full @lg:w-auto shrink-0 justify-end">
-                          <button @click="snapcastStore.setClientVolume(client.id, { percent: client.config.volume.percent, muted: !client.config.volume.muted })"
-                                  class="p-2 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg transition-colors hover:bg-inset border border-transparent"
-                                  :class="client.config.volume.muted ? 'text-danger bg-danger/10 border-danger/20' : 'text-text-muted hover:text-text-main'"
-                                  :aria-label="client.config.volume.muted ? t('routing.unmuteClient', { name: client.config.name || client.host.name || t('routing.client') }) : t('routing.muteClient', { name: client.config.name || client.host.name || t('routing.client') })">
-                            <span class="material-symbols-outlined text-[18px]">{{ client.config.volume.muted ? 'volume_off' : 'volume_up' }}</span>
-                          </button>
-                          <div class="flex items-center gap-3 w-full @lg:w-auto">
-                            <input type="range" class="w-full @lg:w-32 h-2 bg-line rounded-full appearance-none cursor-pointer accent-brand-primary" :aria-label="t('routing.volumeFor', { name: client.config.name || client.host.name || t('routing.client') })"
-                                   min="0" max="100" v-model="client.config.volume.percent" @change="updateVolume(client, $event)">
-                            <span class="text-xs font-medium tabular-nums w-14 text-right" :class="client.config.volume.muted ? 'text-danger' : 'text-text-muted'">
-                              {{ client.config.volume.muted ? t('routing.muted') : client.config.volume.percent + '%' }}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
+                      <SpeakerRow
+                        v-for="client in group.clients"
+                        :key="client.id"
+                        :client="client"
+                        :zone-id="group.id"
+                        :zone-options="zoneOptions"
+                        :shared="group.clients.length > 1"
+                        @move="moveSpeaker(client.id, $event)"
+                      />
                     </div>
                   </transition>
                 </div>

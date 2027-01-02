@@ -104,3 +104,11 @@ test('errorHandler handles a non-Error thrown value without crashing', () => {
     process.env.NODE_ENV = originalEnv;
   }
 });
+
+test('errorHandler keeps the status of a request body-parser refused', () => {
+  const res = makeRes();
+  const err = Object.assign(new SyntaxError('Unexpected token } in JSON'), { status: 400, expose: true });
+  errorHandler(err, {} as any, res, (() => {}) as any);
+  assert.equal(res.statusCode, 400);
+  assert.equal(res.body.error, 'Unexpected token } in JSON');
+});

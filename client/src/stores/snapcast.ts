@@ -1,56 +1,13 @@
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
+import type { SnapcastGetStatusResult } from '@shared/snapcast';
 import { fetchApi } from '../utils/api';
+import { useUIStore } from './ui';
 
-export interface SnapcastClient {
-  id: string;
-  host: {
-    ip: string;
-    mac: string;
-    name: string;
-    os: string;
-  };
-  config: {
-    name: string;
-    volume: {
-      muted: boolean;
-      percent: number;
-    };
-  };
-  connected: boolean;
-}
-
-export interface SnapcastStream {
-  id: string;
-  status: string; // "playing", "idle"
-  uri: {
-    query: {
-      name?: string;
-    };
-    scheme: string; // "tcp", "pipe", etc.
-  };
-}
-
-export interface SnapcastGroup {
-  id: string;
-  name: string;
-  clients: SnapcastClient[];
-  stream_id: string;
-  muted: boolean;
-}
-
-export interface SnapcastStatus {
-  server: {
-    server: {
-      version: string;
-    };
-    groups: SnapcastGroup[];
-    streams: SnapcastStream[];
-  };
-}
+export type { SnapcastClient, SnapcastGroup, SnapcastStream } from '@shared/snapcast';
 
 export const useSnapcastStore = defineStore('snapcast', () => {
-  const status = ref<SnapcastStatus['server'] | null>(null);
+  const status = ref<SnapcastGetStatusResult['server'] | null>(null);
   const loading = ref(false);
   const error = ref('');
 
@@ -71,85 +28,47 @@ export const useSnapcastStore = defineStore('snapcast', () => {
     }
   }
 
-  async function setGroupStream(groupId: string, streamId: string) {
+  /**
+   * Sends one change and reads the result back, whether it worked or not: a
+   * control the user already moved must not keep showing a value snapserver
+   * refused. Returns whether it worked.
+   */
+  async function change(path: string, options: { method?: string; body?: unknown }): Promise<boolean> {
+    let failure = '';
     try {
-      await fetchApi(`/snapcast/group/${groupId}/stream`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ stream_id: streamId })
+      await fetchApi(`/snapcast/${path}`, {
+        method: options.method ?? 'POST',
+        body: options.body === undefined ? undefined : JSON.stringify(options.body),
       });
-      await fetchStatus();
     } catch (err: any) {
-      console.error('Failed to set group stream:', err);
-      error.value = err.message;
+      console.error(`Snapcast change failed (${path}):`, err);
+      failure = err.message;
+      useUIStore().showToast(failure, 'error');
     }
+    await fetchStatus();
+    if (failure) error.value = failure;
+    return !failure;
   }
 
-  async function setGroupMute(groupId: string, muted: boolean) {
-    try {
-      await fetchApi(`/snapcast/group/${groupId}/muted`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ muted })
-      });
-      await fetchStatus();
-    } catch (err: any) {
-      console.error('Failed to mute group:', err);
-      error.value = err.message;
-    }
-  }
-
-  async function setClientVolume(clientId: string, volume: { percent: number, muted: boolean }) {
-    try {
-      await fetchApi(`/snapcast/client/${clientId}/volume`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ volume })
-      });
-      await fetchStatus();
-    } catch (err: any) {
-      console.error('Failed to set client volume:', err);
-      error.value = err.message;
-    }
-  }
-
-  async function setClientName(clientId: string, name: string) {
-    try {
-      await fetchApi(`/snapcast/client/${clientId}/name`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name })
-      });
-      await fetchStatus();
-    } catch (err: any) {
-      console.error('Failed to set client name:', err);
-      error.value = err.message;
-    }
-  }
-
-  async function setGroupName(groupId: string, name: string) {
-    try {
-      await fetchApi(`/snapcast/group/${groupId}/name`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name })
-      });
-      await fetchStatus();
-    } catch (err: any) {
-      console.error('Failed to set group name:', err);
-      error.value = err.message;
-    }
-  }
+  // Ids go through encodeURIComponent: snapclient's second instance on a
+  // machine is "<host>#2", and everything after a bare "#" never leaves the browser.
+  const group = (id: string) => `group/${encodeURIComponent(id)}`;
+  const client = (id: string) => `client/${encodeURIComponent(id)}`;
 
   return {
     status,
     loading,
     error,
     fetchStatus,
-    setGroupStream,
-    setGroupMute,
-    setGroupName,
-    setClientVolume,
-    setClientName
+    setGroupStream: (groupId: string, streamId: string) => change(`${group(groupId)}/stream`, { body: { stream_id: streamId } }),
+    setGroupMute: (groupId: string, muted: boolean) => change(`${group(groupId)}/muted`, { body: { muted } }),
+    setGroupName: (groupId: string, name: string) => change(`${group(groupId)}/name`, { body: { name } }),
+    setClientVolume: (clientId: string, volume: { percent: number; muted: boolean }) =>
+      change(`${client(clientId)}/volume`, { body: { volume } }),
+    setClientName: (clientId: string, name: string) => change(`${client(clientId)}/name`, { body: { name } }),
+    setClientLatency: (clientId: string, latency: number) => change(`${client(clientId)}/latency`, { body: { latency } }),
+    /** `null` takes the client out into a zone of its own. */
+    moveClient: (clientId: string, groupId: string | null) => change(`${client(clientId)}/group`, { body: { group_id: groupId } }),
+    deleteClient: (clientId: string) => change(client(clientId), { method: 'DELETE' }),
   };
 });

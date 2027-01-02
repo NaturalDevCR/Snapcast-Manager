@@ -66,6 +66,10 @@ interface LoginAttemptRow {
   window_start: number;
 }
 
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value !== '';
+}
+
 function loginRateLimiter(req: Request, res: Response, next: NextFunction) {
   const ip = req.ip || 'unknown';
   const now = Date.now();
@@ -112,7 +116,7 @@ router.get('/setup-status', (req: Request, res: Response) => {
 router.post('/setup', loginRateLimiter, (req: Request, res: Response) => {
   const { username, password } = req.body;
 
-  if (!username || !password) {
+  if (!isNonEmptyString(username) || !isNonEmptyString(password)) {
     return res.status(400).json({ error: 'Username and password are required' });
   }
 
@@ -152,7 +156,7 @@ router.post('/setup', loginRateLimiter, (req: Request, res: Response) => {
 router.post('/login', loginRateLimiter, (req: Request, res: Response) => {
   const { username, password } = req.body;
 
-  if (!username || !password) {
+  if (!isNonEmptyString(username) || !isNonEmptyString(password)) {
      return res.status(400).json({ error: 'Username and password are required' });
   }
 
@@ -273,7 +277,7 @@ router.post('/change-password', authenticateToken, loginRateLimiter, (req: Reque
   const { currentPassword, newPassword } = req.body;
   const user = (req as any).user;
 
-  if (!currentPassword || !newPassword) {
+  if (!isNonEmptyString(currentPassword) || !isNonEmptyString(newPassword)) {
      return res.status(400).json({ error: 'Current and new passwords are required' });
   }
 
@@ -287,7 +291,8 @@ router.post('/change-password', authenticateToken, loginRateLimiter, (req: Reque
 
     const validPassword = bcrypt.compareSync(currentPassword, dbUser.password);
     if (!validPassword) {
-      return res.status(401).json({ error: 'Current password is incorrect' });
+      // Not 401: the session is valid, and clients end it on a 401.
+      return res.status(400).json({ error: 'Current password is incorrect' });
     }
 
     if (isPasswordTooShort(newPassword)) {

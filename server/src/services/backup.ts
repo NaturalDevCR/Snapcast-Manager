@@ -16,7 +16,7 @@
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
-import { run, needsSudo } from '../platform/exec';
+import { run, needsSudo, ExecError, type RunOptions } from '../platform/exec';
 import { control, daemonReload, isActive } from '../platform/systemd';
 import { KeyedMutex } from '../platform/mutex';
 import db, { dbDir, dbPath } from '../database';
@@ -40,11 +40,19 @@ export interface RestoreResult {
 }
 const MAX_BACKUPS = 15;
 
+/** The database, its history and snapserver's state can take more than run()'s 30 s default on an SD card. */
+const ARCHIVE_RUN_OPTS: RunOptions = { timeoutMs: 10 * 60 * 1000 };
+
 const SCHEDULED_BACKUP_DIR = `${BACKUP_DIR}/scheduled`;
 const MAX_SCHEDULED_BACKUPS_FALLBACK = 7; // only used if a caller ever omits retainCount
 
 const PRE_UPDATE_NAME_RE = /^pre-[a-z\-]+-\d{8}-\d{6}\.tar\.gz$/;
 const SCHEDULED_NAME_RE = /^scheduled-\d{8}-\d{6}\.tar\.gz$/;
+
+/** The `YYYYMMDD-HHMMSS` part of an archive name. */
+function backupTimestamp(name: string): string {
+  return /\d{8}-\d{6}(?=\.tar\.gz$)/.exec(name)?.[0] ?? '';
+}
 
 /**
  * Resolves a backup file name to its full path, validating it against
@@ -128,8 +136,25 @@ export class BackupService {
    * sudo-prefixes; `control()` always does), every call site in this file
    * sudo-gates via `needsSudo()` -- there is no unprivileged variant here.
    */
-  privileged(bin: string, args: string[]): Promise<{ stdout: string; stderr: string }> {
-    return needsSudo() ? run('sudo', [bin, ...args]) : run(bin, args);
+  privileged(bin: string, args: string[], opts?: RunOptions): Promise<{ stdout: string; stderr: string }> {
+    return needsSudo() ? run('sudo', [bin, ...args], opts) : run(bin, args, opts);
+  }
+
+  /**
+   * Creates an archive. tar exits 1 when a file changed while it was read,
+   * which the live database or a log can do at any time; the archive is
+   * complete, so that is a warning. sudo's own failures also exit 1, hence
+   * the check on the message.
+   */
+  private async createArchive(args: string[]): Promise<void> {
+    try {
+      await this.privileged('tar', args, ARCHIVE_RUN_OPTS);
+    } catch (err) {
+      const onlyChangedFiles =
+        err instanceof ExecError && err.exitCode === 1 && /file changed as we read it|File removed before we read it/.test(err.stderr);
+      if (!onlyChangedFiles) throw err;
+      console.warn('[backup] Some files changed while they were being archived:', err.stderr.trim());
+    }
   }
 
   private async pathExists(p: string): Promise<boolean> {
@@ -415,7 +440,7 @@ export class BackupService {
     // all -- unlike the old shell-string approach, there is no quoting
     // logic here to get wrong.
     const archiveArgs: string[] = ['czf', fullPath, '--absolute-names', ...existing];
-    await this.privileged('tar', archiveArgs);
+    await this.createArchive(archiveArgs);
 
     await this.privileged('chmod', ['600', fullPath]);
     await this.chownToSelf(fullPath);
@@ -473,7 +498,7 @@ export class BackupService {
     const fullPath = `${SCHEDULED_BACKUP_DIR}/${fileName}`;
 
     const archiveArgs: string[] = ['czf', fullPath, '--absolute-names', ...existing];
-    await this.privileged('tar', archiveArgs);
+    await this.createArchive(archiveArgs);
     await this.privileged('chmod', ['600', fullPath]);
     await this.chownToSelf(fullPath);
 
@@ -517,7 +542,9 @@ export class BackupService {
       const files = await fs.readdir(BACKUP_DIR);
       const backups = files
         .filter(f => f.startsWith('pre-') && f.endsWith('.tar.gz'))
-        .sort();
+        // By date, not by name: names start with the component, so sorting
+        // them would delete a new pre-ffmpeg backup before an old pre-snapserver.
+        .sort((a, b) => backupTimestamp(a).localeCompare(backupTimestamp(b)));
       if (backups.length > MAX_BACKUPS) {
         const toDelete = backups.slice(0, backups.length - MAX_BACKUPS);
         for (const f of toDelete) {
@@ -634,7 +661,7 @@ export class BackupService {
       // under stagingDir -- `-P` would keep them absolute and tar would
       // write straight back to the real paths, defeating the staging step
       // entirely.
-      await this.privileged('tar', ['-xzf', fullPath, '-C', stagingDir]);
+      await this.privileged('tar', ['-xzf', fullPath, '-C', stagingDir], ARCHIVE_RUN_OPTS);
 
       // The database is open in this process: take it out of the tree that
       // gets copied over the filesystem and import its rows instead.
@@ -653,7 +680,7 @@ export class BackupService {
         // real root filesystem, overwriting each already-existing
         // file/directory's CONTENT via truncation -- never unlinking, never
         // touching ancestor directory metadata.
-        await this.privileged('cp', ['-r', '-T', stagingDir, '/']);
+        await this.privileged('cp', ['-r', '-T', stagingDir, '/'], ARCHIVE_RUN_OPTS);
         if (await this.pathExists(`${stagingDir}${SNAPSERVER_STATE_DIR}`)) {
           await this.restoreStateOwnership();
         }

@@ -27,6 +27,8 @@ import { installPrivilegedFile, readTextFile } from '../platform/files';
 // generous on purpose (Task 12; formerly this exact { maxBuffer } shape was
 // passed straight to child_process.exec() as EXEC_OPTS for the same reason).
 const BUILD_RUN_OPTS: RunOptions = { maxBuffer: 50 * 1024 * 1024, timeoutMs: 20 * 60 * 1000 };
+/** Removing a package runs its scripts, which can pass run()'s 30 s default on a Raspberry Pi. */
+const DPKG_RUN_OPTS: RunOptions = { timeoutMs: 5 * 60 * 1000 };
 
 // Timeout for outbound network calls (GitHub API, NodeSource's repo GPG key,
 // myMPD's OBS repo GPG key) made via native fetch() -- see getLatestGitHubRelease(),
@@ -587,7 +589,7 @@ export class SystemService {
       jobService.log('Disabling snapclient.service...');
       await systemdControl('snapclient.service', 'disable').catch(() => {});
       jobService.log('Purging snapclient package...');
-      await this.runPrivileged(['dpkg', '--purge', 'snapclient']);
+      await this.runPrivileged(['dpkg', '--purge', 'snapclient'], DPKG_RUN_OPTS);
       const msg = 'snapclient removed successfully.';
       jobService.log(msg);
       return msg;
@@ -933,11 +935,11 @@ export class SystemService {
         jobService.log(`Cleaning up existing ${pkg} installation...`);
         if (pkg === 'snapclient') {
           await systemdControl('snapclient.service', 'stop').catch(() => {});
-          await this.runPrivileged(['dpkg', '--purge', 'snapclient']).catch(() => {});
+          await this.runPrivileged(['dpkg', '--purge', 'snapclient'], DPKG_RUN_OPTS).catch(() => {});
           await this.runPrivileged(['rm', '-f', '/etc/default/snapclient']);
         } else {
           await systemdControl('snapserver.service', 'stop').catch(() => {});
-          await this.runPrivileged(['dpkg', '--purge', 'snapserver']).catch(() => {});
+          await this.runPrivileged(['dpkg', '--purge', 'snapserver'], DPKG_RUN_OPTS).catch(() => {});
           await this.runPrivileged(['rm', '-rf', '/etc/snapserver.conf', '/etc/snapserver.conf.base', '/etc/snapserver.conf.d', '/var/lib/snapserver']);
         }
       }

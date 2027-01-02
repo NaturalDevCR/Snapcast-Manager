@@ -49,6 +49,18 @@ test('instanceIdFromCgroup(): v2, v1 and foreign cgroups', () => {
   assert.equal(instanceIdFromCgroup('0::/system.slice/pipewire.service\n'), null);
 });
 
+test('with DSP on, CamillaDSP holding the card counts as the zone playing', async () => {
+  const alsa = twoDacs().addProcess(501, 'camilladsp', unit('z1-dsp')).setPcmOpen(1, 0, 501);
+  try {
+    const [d] = await diagnoseZones([zone()], alsa.root);
+    assert.equal(d.state, 'playing');
+    assert.equal(d.holder!.instanceName, 'Spa');
+    assert.deepEqual(d.warnings, []);
+  } finally {
+    alsa.cleanup();
+  }
+});
+
 test('playing: own snapclient holds the PCM; format and rate shown', async () => {
   const alsa = twoDacs().addProcess(500, 'snapclient', unit('z1')).setPcmOpen(1, 0, 500);
   try {

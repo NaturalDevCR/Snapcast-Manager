@@ -114,7 +114,7 @@ describe('Onboarding.vue', () => {
       groups: [{ id: 'g1', name: 'Living Room', clients: [{ id: 'c1' }], stream_id: '', muted: false }],
       streams: [{ id: 'a', status: 'idle', uri: { query: { name: 'Radio A' }, scheme: 'tcp' } }],
     } as any;
-    const setGroupStreamSpy = vi.spyOn(snapcastStore, 'setGroupStream').mockResolvedValue(undefined);
+    const setGroupStreamSpy = vi.spyOn(snapcastStore, 'setGroupStream').mockResolvedValue(true);
     await nextTick();
 
     expect(wrapper.text().toLowerCase()).not.toContain('waiting for a client');

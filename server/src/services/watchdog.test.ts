@@ -566,3 +566,48 @@ test('startAutoCleanup()/stopAutoCleanup() are idempotent (calling either twice 
     restore();
   }
 });
+
+// ---- real `ss -tina` output ----
+
+const SS_OUTPUT = `State      Recv-Q Send-Q Local Address:Port               Peer Address:Port Process
+LISTEN     0      128    0.0.0.0:4953                     0.0.0.0:*
+	 cubic cwnd:10
+ESTAB      0      0      [::ffff:192.168.1.10]:4953       [::ffff:192.168.1.5]:51111
+	 cubic wscale:7,7 rto:204 mss:1448 cwnd:10 bytes_sent:20 bytes_acked:17 bytes_received:4242 segs_out:3
+CLOSE-WAIT 1      0      192.168.1.10:4953                192.168.1.6:40000
+	 cubic bytes_received:999
+ESTAB      0      0      [fe80::1%eth0]:4953              [fe80::2%eth0]:40001
+	 cubic bytes_received:7
+`;
+
+test('getStats() reads IPv6 and v4-mapped addresses, byte counters, and skips other states', async () => {
+  const restoreRun = stubRunRecording([], SS_OUTPUT);
+  const service = newService();
+  stubLoad(service, [{ id: 'wd1', name: 'Test', ports: [4953] }]);
+  try {
+    const stats = (await service.getStats('wd1')).filter(s => s.state === 'ESTAB');
+    assert.deepEqual(stats.map(s => [s.localPort, s.peerAddress, s.peerPort, s.rxBytes, s.txBytes]), [
+      [4953, '192.168.1.5', 51111, 4242, 20],
+      [4953, '[fe80::2]', 40001, 7, undefined],
+    ]);
+  } finally {
+    restoreRun();
+  }
+});
+
+test('"last connection wins" keeps a single connection made from this machine', async () => {
+  const calls: Call[] = [];
+  const restoreRun = stubRunRecording(
+    calls,
+    'ESTAB 0 0 127.0.0.1:4953 127.0.0.1:51111\nESTAB 0 0 127.0.0.1:51111 127.0.0.1:4953\n',
+  );
+  const service = newService();
+  const wd = { id: 'wd1', name: 'Test', ports: [4953], enabled: true, autoKillDuplicates: true };
+  stubLoad(service, [wd]);
+  try {
+    await service.checkAndCleanupDuplicates(wd);
+    assert.equal(calls.some(c => c.args.includes('-K')), false);
+  } finally {
+    restoreRun();
+  }
+});

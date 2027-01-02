@@ -20,13 +20,18 @@ const activeTab = ref<Tab>('crontab');
 // ─── Crontab ──────────────────────────────────────────────────────────────────
 const crontabContent = ref('');
 const crontabLoading = ref(false);
+// Saving is off until the real content is in the editor: after a failed load it
+// holds nothing (or another file), and Save would write that over the original.
+const crontabLoaded = ref(false);
 
 async function loadCrontab() {
   crontabLoading.value = true;
   try {
     const data = await fetchApi('/tools/crontab');
     crontabContent.value = data.content;
+    crontabLoaded.value = true;
   } catch (e: any) {
+    crontabLoaded.value = false;
     uiStore.showToast(t('tools.failedToLoadCrontab') + e.message, 'error');
   } finally {
     crontabLoading.value = false;
@@ -48,6 +53,7 @@ async function saveCrontab() {
 // ─── MPD Config ───────────────────────────────────────────────────────────────
 const mpdConfigContent = ref('');
 const mpdConfigLoading = ref(false);
+const mpdConfigLoaded = ref(false);
 
 async function loadMpdConfig() {
   mpdConfigLoading.value = true;
@@ -55,7 +61,9 @@ async function loadMpdConfig() {
   try {
     const data = await fetchApi('/tools/mpd-config');
     mpdConfigContent.value = data.content;
+    mpdConfigLoaded.value = true;
   } catch (e: any) {
+    mpdConfigLoaded.value = false;
     uiStore.showToast(t('tools.failedToLoadMpdConfig') + e.message, 'error');
   } finally {
     mpdConfigLoading.value = false;
@@ -85,6 +93,7 @@ const scriptPaths = ref<ScriptPath[]>([]);
 const selectedScript = ref<ScriptPath | null>(null);
 const scriptContent = ref('');
 const scriptLoading = ref(false);
+const scriptLoaded = ref(false);
 const newScriptLabel = ref('');
 const newScriptPath = ref('');
 const showAddForm = ref(false);
@@ -149,14 +158,20 @@ async function removeScriptPath() {
 
 async function selectScript(script: ScriptPath) {
   selectedScript.value = script;
+  scriptContent.value = '';
+  scriptLoaded.value = false;
   scriptLoading.value = true;
+  // Another script may be picked before this one arrives.
+  const isCurrent = () => selectedScript.value?.id === script.id;
   try {
     const data = await fetchApi(`/tools/script?path=${encodeURIComponent(script.path)}`);
+    if (!isCurrent()) return;
     scriptContent.value = data.content;
+    scriptLoaded.value = true;
   } catch (e: any) {
-    uiStore.showToast(t('tools.failedToLoadScript') + e.message, 'error');
+    if (isCurrent()) uiStore.showToast(t('tools.failedToLoadScript') + e.message, 'error');
   } finally {
-    scriptLoading.value = false;
+    if (isCurrent()) scriptLoading.value = false;
   }
 }
 
@@ -404,7 +419,7 @@ onMounted(() => {
                 <span class="material-symbols-outlined text-[1rem] mr-1" :class="{'animate-spin': crontabLoading}">sync</span>
                 {{ t('tools.reload') }}
               </button>
-              <button @click="saveCrontab" :disabled="crontabLoading"
+              <button @click="saveCrontab" :disabled="crontabLoading || !crontabLoaded"
                 class="inline-flex items-center px-4 py-1.5 text-xs font-semibold bg-brand-primary hover:bg-brand-primary/80 text-white rounded-xl transition-all active:scale-95 border border-brand-primary/50 disabled:opacity-50">
                 <span class="material-symbols-outlined text-[1rem] mr-1">save</span>
                 {{ t('tools.save') }}
@@ -486,7 +501,7 @@ onMounted(() => {
                 </span>
                 <span v-if="selectedScript" class="text-[10px] font-mono text-text-muted truncate max-w-[200px]">{{ selectedScript.path }}</span>
               </div>
-              <button v-if="selectedScript" @click="saveScript" :disabled="scriptLoading"
+              <button v-if="selectedScript" @click="saveScript" :disabled="scriptLoading || !scriptLoaded"
                 class="inline-flex items-center px-4 py-1.5 text-xs font-semibold bg-brand-primary hover:bg-brand-primary/80 text-white rounded-xl transition-all active:scale-95 border border-brand-primary/50 disabled:opacity-50">
                 <span class="material-symbols-outlined text-[1rem] mr-1">save</span>
                 {{ t('tools.save') }}
@@ -534,7 +549,7 @@ onMounted(() => {
                 <span class="material-symbols-outlined text-[1rem] mr-1" :class="{'animate-spin': mpdConfigLoading}">sync</span>
                 {{ t('tools.reload') }}
               </button>
-              <button @click="saveMpdConfig" :disabled="mpdConfigLoading"
+              <button @click="saveMpdConfig" :disabled="mpdConfigLoading || !mpdConfigLoaded"
                 class="inline-flex items-center px-4 py-1.5 text-xs font-semibold bg-brand-primary hover:bg-brand-primary/80 text-white rounded-xl transition-all active:scale-95 border border-brand-primary/50 disabled:opacity-50">
                 <span class="material-symbols-outlined text-[1rem] mr-1">save</span>
                 {{ t('tools.save') }}

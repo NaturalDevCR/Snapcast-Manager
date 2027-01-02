@@ -4,6 +4,7 @@ import { dspService } from '../services/dsp';
 import { authenticateToken } from '../auth';
 import { validate, ValidatedRequest } from '../middleware/validate';
 import {
+  updateSnapclientInstanceBodySchema,
   controlSnapclientInstanceParamsSchema,
   createSnapclientInstanceBodySchema,
   testOutputToneBodySchema,
@@ -102,13 +103,7 @@ router.post('/', validate({ body: createSnapclientInstanceBodySchema }), async (
   }
 });
 
-// PUT /:id (update) -- NOT migrated to validate(): the pre-migration route
-// had no input validation at all (the raw body went straight to
-// snapclientInstanceService.updateInstance()), so there is no pre-existing
-// check to preserve here -- see schemas/snapclientInstances.ts's header
-// comment. Left as-is, matching task-23-brief.md's scope of migrating
-// existing ad-hoc checks rather than adding new validation elsewhere.
-router.put('/:id', async (req: Request, res: Response) => {
+router.put('/:id', validate({ body: updateSnapclientInstanceBodySchema }), async (req: Request, res: Response) => {
   try {
     const instance = await snapclientInstanceService.updateInstance(req.params.id, req.body);
     if (!instance) return res.status(404).json({ error: 'Instance not found' });

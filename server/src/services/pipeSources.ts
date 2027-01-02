@@ -15,9 +15,13 @@ import {
   assertValidUnitName,
 } from '../platform/systemd';
 import { installPrivilegedFile, readTextFile } from '../platform/files';
+import { mentionsPath } from '../utils/pathRef';
+import { safeDecodeURIComponent } from '../utils/uri';
 import {
   assertProtectedDirectivesUnchanged,
   directiveValues,
+  escapeSpecifiers,
+  unitText,
   unprivilegedUserExists,
   UNPRIVILEGED_GROUP,
   UNPRIVILEGED_USER,
@@ -67,7 +71,12 @@ export interface DiscoveredPipe {
 
 export interface AdoptInput extends Omit<PipeSource, 'id' | 'createdAt'> {
   existingServiceName?: string;
+  /** FIFO of the discovered source being imported. */
+  fifoPath?: string;
 }
+
+/** The request cannot be met as sent; routes answer 400 with this message. */
+export class PipeSourceInputError extends Error {}
 
 // Task 27: this file's console.log/warn/error call sites migrated to a
 // pino child logger, prioritized per the task brief as one of the
@@ -265,7 +274,7 @@ export function buildRadioServiceContent(pipe: PipeSource): string {
   // The URL is embedded in a shell ExecStart line run as root by systemd.
   // Routes validate it, but never trust stored data blindly (defense in depth).
   if (/["'`$\\;\n\r\s]/.test(pipe.url)) {
-    throw new Error(`Stream URL for "${pipe.name}" contains unsafe characters`);
+    throw new PipeSourceInputError(`Stream URL for "${pipe.name}" contains unsafe characters`);
   }
   const fifo = getFifoPath(pipe.name);
   const flags = [
@@ -276,7 +285,7 @@ export function buildRadioServiceContent(pipe: PipeSource): string {
   ].filter(Boolean).join(' ');
 
   return `[Unit]
-Description=Radio Stream: ${pipe.name}
+Description=Radio Stream: ${unitText(pipe.name)}
 After=network-online.target
 Wants=network-online.target
 StartLimitIntervalSec=60
@@ -289,7 +298,7 @@ Group=${UNPRIVILEGED_GROUP}
 Restart=always
 RestartSec=5
 ExecStartPre=+/bin/bash -c 'mkdir -p -m 0770 ${RUNTIME_DIR} && chgrp audio ${RUNTIME_DIR} 2>/dev/null || true; test -p ${fifo} || mkfifo -m 660 ${fifo}; chgrp audio ${fifo} 2>/dev/null || true; chmod 660 ${fifo} 2>/dev/null || true'
-ExecStart=/bin/bash -o pipefail -c '/usr/bin/ffmpeg -hide_banner ${flags} -i "${pipe.url}" -f s16le -ar 48000 -ac 2 - | cat > ${fifo}'
+ExecStart=/bin/bash -o pipefail -c '/usr/bin/ffmpeg -hide_banner ${flags} -i "${escapeSpecifiers(pipe.url)}" -f s16le -ar 48000 -ac 2 - | cat > ${fifo}'
 StandardOutput=null
 StandardError=journal
 
@@ -416,7 +425,7 @@ function extractMpdOutputBlock(content: string, fifoPath: string): string {
       }
     } else {
       blockLines.push(line);
-      if (line.includes(fifoPath)) blockContainsFifo = true;
+      if (mentionsPath(line, fifoPath)) blockContainsFifo = true;
       if (/^\s*\}/.test(line)) {
         inBlock = false;
         if (blockContainsFifo) return blockLines.join('\n');
@@ -463,7 +472,7 @@ function buildMpdAudioOutputBlock(name: string, fifoPath: string): string {
   return `
 audio_output {
 \ttype\t\t"fifo"
-\tname\t\t"${name}"
+\tname\t\t"${name.replace(/["\\]/g, '\\$&')}"
 \tpath\t\t"${fifoPath}"
 \tformat\t\t"48000:16:2"
 \tmixer_type\t"null"
@@ -488,7 +497,7 @@ function removeMpdOutputBlock(content: string, fifoPath: string): string {
       }
     } else {
       blockLines.push(line);
-      if (line.includes(fifoPath)) blockContainsFifo = true;
+      if (mentionsPath(line, fifoPath)) blockContainsFifo = true;
       if (/^\s*\}/.test(line)) {
         inBlock = false;
         if (!blockContainsFifo) result.push(...blockLines);
@@ -555,14 +564,14 @@ export class PipeSourceService {
    */
   private assertNoSlugCollision(name: string, excludeId?: string): void {
     if (hasEmptySlug(name)) {
-      throw new Error(
+      throw new PipeSourceInputError(
         `Pipe source name "${name}" has no alphanumeric characters -- it would produce an empty/ambiguous ` +
         'FIFO path and systemd unit name. Choose a name with at least one letter or digit.',
       );
     }
     const conflict = this.list().find(p => p.id !== excludeId && slugsCollide(p.name, name));
     if (conflict) {
-      throw new Error(
+      throw new PipeSourceInputError(
         `A pipe source with a conflicting name already exists: "${name}" and existing pipe source ` +
         `"${conflict.name}" (id=${conflict.id}) both slug to the same FIFO path / systemd unit name. ` +
         'Choose a name that differs by more than case or punctuation.',
@@ -642,8 +651,10 @@ export class PipeSourceService {
     }
     if (directiveValues(onDisk, 'User').length > 0) return;
 
-    const current = JSON.stringify(directiveValues(onDisk, 'ExecStart'));
-    const generated = JSON.stringify(directiveValues(buildRadioServiceContent(pipe), 'ExecStart'));
+    // Units written before `%` was escaped hold the URL as typed.
+    const execStart = (unit: string) => JSON.stringify(directiveValues(unit, 'ExecStart')).replace(/%%/g, '%');
+    const current = execStart(onDisk);
+    const generated = execStart(buildRadioServiceContent(pipe));
     if (current !== generated) {
       log.warn(`Radio unit for "${pipe.name}" has a custom ExecStart and still runs as root. Set User= manually.`);
       return;
@@ -665,20 +676,29 @@ export class PipeSourceService {
     );
 
     const pipe = this.getById(id)!;
-    await configService.addStreamSource(buildSourceUri(pipe));
+    try {
+      await configService.addStreamSource(buildSourceUri(pipe));
 
-    if (pipe.type === 'radio') {
-      await this.writeRadioServiceFile(pipe);
-      await daemonReload();
-      if (pipe.enabled) {
-        const unit = toUnit(pipe.name);
-        assertValidUnitName(unit);
-        await systemdControl(unit, 'enable').catch(() => {});
-        await systemdControl(unit, 'start').catch(() => {});
+      if (pipe.type === 'radio') {
+        await this.writeRadioServiceFile(pipe);
+        await daemonReload();
+        if (pipe.enabled) {
+          const unit = toUnit(pipe.name);
+          assertValidUnitName(unit);
+          await systemdControl(unit, 'enable').catch(() => {});
+          await systemdControl(unit, 'start').catch(() => {});
+        }
+      } else {
+        await this.writeMpdOutput(pipe.name, getFifoPath(pipe.name));
+        await systemdControl(MPD_UNIT, 'restart').catch(() => {});
       }
-    } else {
-      await this.writeMpdOutput(pipe.name, getFifoPath(pipe.name));
-      await systemdControl(MPD_UNIT, 'restart').catch(() => {});
+    } catch (err) {
+      // A half-created source (MPD not installed, say) would keep its name
+      // taken, so a second attempt would fail on a conflict.
+      await this.delete(id).catch(cleanupErr => {
+        log.error({ err: cleanupErr }, `Could not undo the failed creation of pipe "${pipe.name}"`);
+      });
+      throw err;
     }
 
     return pipe;
@@ -701,6 +721,10 @@ export class PipeSourceService {
     // skips the row being updated so a no-op rename (or any edit that
     // doesn't touch `name`) is never rejected against its own current name.
     this.assertNoSlugCollision(updated.name, id);
+    if (updated.type === 'radio') {
+      if (!updated.url) throw new PipeSourceInputError('url is required for radio sources');
+      buildRadioServiceContent(updated); // throws on an unusable URL, before any write
+    }
 
     db.prepare(`
       UPDATE radio_pipe_streams
@@ -721,12 +745,14 @@ export class PipeSourceService {
       const oldUnit = toUnit(oldName);
       assertValidUnitName(oldUnit);
       await systemdControl(oldUnit, 'stop').catch(() => {});
-      if (oldName !== updated.name) {
+      if (oldName !== updated.name || updated.type !== 'radio') {
         await systemdControl(oldUnit, 'disable').catch(() => {});
         await removeServiceFile(oldBareUnit).catch(() => {});
+        await daemonReload();
       }
     } else {
       await this.removeMpdOutput(oldFifo);
+      if (updated.type !== 'mpd') await systemdControl(MPD_UNIT, 'restart').catch(() => {});
     }
 
     await configService.addStreamSource(buildSourceUri(updated));
@@ -769,6 +795,7 @@ export class PipeSourceService {
 
     await configService.removeStreamSourceByFifo(getFifoPath(pipe.name));
     db.prepare('DELETE FROM radio_pipe_streams WHERE id = ?').run(id);
+    db.prepare('DELETE FROM pipe_source_config_backup WHERE pipe_id = ?').run(id);
   }
 
   async control(id: string, action: 'start' | 'stop' | 'restart' | 'enable' | 'disable'): Promise<void> {
@@ -858,7 +885,7 @@ export class PipeSourceService {
     if (pipe.type === 'radio') {
       try {
         const content = await readTextFile(getServiceFilePath(pipe.name));
-        stillOnOldPath = content.includes(oldFifo);
+        stillOnOldPath = mentionsPath(content, oldFifo);
       } catch {
         stillOnOldPath = false;
       }
@@ -869,7 +896,7 @@ export class PipeSourceService {
       } else {
         try {
           const content = await readTextFile(confPath);
-          stillOnOldPath = content.includes(oldFifo);
+          stillOnOldPath = mentionsPath(content, oldFifo);
         } catch {
           stillOnOldPath = false;
         }
@@ -1020,7 +1047,7 @@ export class PipeSourceService {
       if (managedFifos.has(fifoPath)) continue;
 
       const nameMatch = src.match(/[?&]name=([^&]+)/);
-      const name = nameMatch ? decodeURIComponent(nameMatch[1]) : path.basename(fifoPath);
+      const name = nameMatch ? safeDecodeURIComponent(nameMatch[1]) : path.basename(fifoPath);
 
       const idleMatch = src.match(/[?&]idle_threshold=(\d+)/);
       const idleThreshold = idleMatch ? parseInt(idleMatch[1]) : 15000;
@@ -1077,7 +1104,7 @@ export class PipeSourceService {
   private async findServiceForFifo(fifoPath: string): Promise<ExistingService | null> {
     let stdout: string;
     try {
-      const result = await run('grep', ['-rl', fifoPath, '/etc/systemd/system/']);
+      const result = await run('grep', ['-rlF', fifoPath, '/etc/systemd/system/']);
       stdout = result.stdout;
     } catch (err) {
       if (err instanceof ExecError && err.exitCode === 1) {
@@ -1087,15 +1114,22 @@ export class PipeSourceService {
       }
     }
 
-    const files = stdout.trim().split('\n').filter(f => f.trim().length > 0 && f.endsWith('.service'));
-    if (files.length === 0) return null;
-
-    const filePath = files[0]!;
+    let filePath = '';
+    let content = '';
+    for (const file of stdout.trim().split('\n').filter(f => f.endsWith('.service'))) {
+      const text = await fs.readFile(file, 'utf-8');
+      // grep also lists units whose FIFO path only starts with this one.
+      if (mentionsPath(text, fifoPath)) {
+        filePath = file;
+        content = text;
+        break;
+      }
+    }
+    if (!filePath) return null;
     const name = path.basename(filePath, '.service');
-    const content = await fs.readFile(filePath, 'utf-8');
 
     const urlMatch = content.match(/-i\s+"?([^\s"]+)"?/);
-    const url = urlMatch ? urlMatch[1] : '';
+    const url = urlMatch ? urlMatch[1].replace(/%%/g, '%') : '';
     const reconnect = content.includes('-reconnect 1');
     const reconnectStreamed = content.includes('-reconnect_streamed 1');
     const reconnectAtEof = content.includes('-reconnect_at_eof 1');
@@ -1133,6 +1167,14 @@ export class PipeSourceService {
     this.assertNoSlugCollision(data.name);
 
     let matchedServiceName: string | undefined;
+    let source: DiscoveredPipe | undefined;
+
+    // `fifoPath` names which discovered source is being imported. Like
+    // existingServiceName, it only selects an entry discover() found itself.
+    if (data.fifoPath) {
+      source = (await this.discover()).find(d => d.fifoPath === data.fifoPath);
+      if (!source) throw new PipeSourceInputError('fifoPath does not match any discovered, unmanaged pipe source');
+    }
 
     if (data.type === 'radio' && data.existingServiceName) {
       // Defense in depth: syntax-validate before anything else, even though
@@ -1144,9 +1186,10 @@ export class PipeSourceService {
         d => d.detectedType === 'radio' && d.existingService?.name === data.existingServiceName,
       );
       if (!match) {
-        throw new Error('existingServiceName does not match any discovered, unmanaged pipe service');
+        throw new PipeSourceInputError('existingServiceName does not match any discovered, unmanaged pipe service');
       }
       matchedServiceName = data.existingServiceName;
+      source ??= match;
     }
 
     const id = randomUUID();
@@ -1160,6 +1203,8 @@ export class PipeSourceService {
     );
 
     const pipe = this.getById(id)!;
+    const fifoPath = getFifoPath(pipe.name);
+    const movesFifo = source !== undefined && source.fifoPath !== fifoPath;
 
     if (data.type === 'radio') {
       if (matchedServiceName) {
@@ -1176,10 +1221,19 @@ export class PipeSourceService {
         await systemdControl(unit, 'enable').catch(() => {});
         await systemdControl(unit, 'start').catch(() => {});
       }
+    } else if (movesFifo) {
+      await this.writeMpdOutput(pipe.name, fifoPath);
+      await this.removeMpdOutput(source!.fifoPath);
+      await systemdControl(MPD_UNIT, 'restart').catch(() => {});
     }
-    // MPD: audio_output already in mpd.conf — no changes needed
 
-    // Source already in snapserver config — do NOT call addStreamSource
+    // From here on the source writes to the FIFO this app derives from its
+    // name, so snapserver has to read that one too. When the path is already
+    // the same, the entry in snapserver.conf is kept as the admin wrote it.
+    if (movesFifo) {
+      await configService.removeStreamSourceByFifo(source!.fifoPath);
+      await configService.addStreamSource(buildSourceUri(pipe));
+    }
     return pipe;
   }
 

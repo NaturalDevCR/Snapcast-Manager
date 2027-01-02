@@ -20,5 +20,6 @@
   "resetError": "Error al restablecer",
   "title": "Configuración del servidor",
   "subtitle": "Edita snapserver.conf con el editor visual o como INI. Los cambios guardados se aplican tras reiniciar.",
-  "usingDefault": "Predeterminado"
+  "usingDefault": "Predeterminado",
+  "loadFailedToast": "No se pudo leer la configuración actual, así que no se puede guardar: {message}"
 }

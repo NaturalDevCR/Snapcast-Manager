@@ -24,13 +24,10 @@ schemas in `server/src`, not by guessing.
 ### Where shapes come from (Zod vs. hand-read)
 
 This app does **not** run every request through a formal validation layer.
-Only two dedicated Zod schema files exist today:
-`server/src/schemas/pipeSources.ts` and
-`server/src/schemas/snapclientInstances.ts`.
+The Zod schemas that exist live in `server/src/schemas/`.
 
 - Routes gated by `validate({ body/params: ...Schema })` document their
-  request shape straight from that schema (marked **Zod** below). There
-  are 9 of them:
+  request shape straight from that schema (marked **Zod** below):
   - `POST /api/pipe-sources` — `createPipeSourceBodySchema`
   - `PUT /api/pipe-sources/:id` — `updatePipeSourceBodySchema`
   - `POST /api/pipe-sources/:id/control` — `controlPipeSourceBodySchema`
@@ -40,6 +37,8 @@ Only two dedicated Zod schema files exist today:
   - `POST /api/snapclient-instances/outputs/tone` — `testOutputToneBodySchema`
   - `POST /api/snapclient-instances/:id/:action` — `controlSnapclientInstanceParamsSchema` (a *params* schema)
   - `PUT /api/alsa-mixer/cards/:cardId/controls` — `mixerChangeBodySchema`
+  - `PUT /api/snapclient-instances/:id` — `updateSnapclientInstanceBodySchema`
+  - every `POST` under `/api/snapcast` — `server/src/schemas/snapcast.ts`
 - Every other route documents its request/response shape by reading the
   route handler's own body directly — what it destructures from
   `req.body`/`req.params`/`req.query` and what it sends via `res.json(...)`.
@@ -146,7 +145,7 @@ Response:
 ```
 
 Errors: `400` "Current and new passwords are required", `400` "Password
-must be at least 12 characters", `401` "Current password is incorrect",
+must be at least 12 characters", `400` "Current password is incorrect",
 `404` "User not found", `429` rate-limited.
 
 ### `GET /api/auth/onboarding` — AUTH
@@ -759,12 +758,17 @@ Request body:
   "reconnectDelayMax": 30,
   "idleThreshold": 15000,
   "enabled": true,
-  "existingServiceName": "snapcast-radio-<slug>"
+  "existingServiceName": "snapcast-radio-<slug>",
+  "fifoPath": "/tmp/snapfifo-gym"
 }
 ```
 
-Response: the adopted `PipeSource`. Errors: `400` "existingServiceName"
-mismatch or slug-collision/empty-slug.
+`fifoPath` (optional) is the `fifoPath` of the discovered source. When the name
+gives a different FIFO, the source in `snapserver.conf` (and the output in
+`mpd.conf`) moves to the new one; restart snapserver to load it.
+
+Response: the adopted `PipeSource`. Errors: `400` "existingServiceName" or
+"fifoPath" mismatch, or slug-collision/empty-slug.
 
 ---
 
@@ -772,7 +776,8 @@ mismatch or slug-collision/empty-slug.
 
 These routes proxy JSON-RPC calls to snapserver (HTTP on `127.0.0.1:1780`
 by default, via `executeSnapcastRpc`). `:id` values are snapserver group
-or client ids (`"<group-id>"`, `"<client-id>"`). `executeSnapcastRpc`
+or client ids (`"<group-id>"`, `"<client-id>"`), percent-encoded: the second
+snapclient on a machine is `<host>#2`. `executeSnapcastRpc`
 resolves to the JSON-RPC response's inner `result` field only (not the
 `{ id, jsonrpc, result }` envelope), so every response below carries
 exactly that inner result. The exact inner shape is whatever snapserver's
@@ -802,11 +807,11 @@ Hand-read. Response:
 }
 ```
 
-### `POST /api/snapcast/group/:id/stream` — AUTH
+### `POST /api/snapcast/group/:id/stream` — AUTH — **Zod**
 
 Sets the stream for a group (`Group.SetStream`).
 
-Hand-read. Request body:
+Request body:
 
 ```json
 { "stream_id": "default" }
@@ -818,11 +823,11 @@ Response: the raw inner RPC result (whatever `Group.SetStream` returns):
 { "id": "<group-id>", "stream_id": "default" }
 ```
 
-### `POST /api/snapcast/group/:id/muted` — AUTH
+### `POST /api/snapcast/group/:id/muted` — AUTH — **Zod**
 
 Mutes/unmutes a group (`Group.SetMute`).
 
-Hand-read. Request body:
+Request body:
 
 ```json
 { "muted": true }
@@ -834,11 +839,11 @@ Response (`result` is the inner RPC result):
 { "success": true, "result": { "id": "<group-id>", "mute": true } }
 ```
 
-### `POST /api/snapcast/client/:id/volume` — AUTH
+### `POST /api/snapcast/client/:id/volume` — AUTH — **Zod**
 
 Sets a client's volume (`Client.SetVolume`).
 
-Hand-read. Request body (`volume` is an object with `percent` and
+Request body (`volume` is an object with `percent` and
 `muted`):
 
 ```json
@@ -851,11 +856,11 @@ Response (`result` is the inner RPC result):
 { "success": true, "result": { "id": "<client-id>", "muted": false, "percent": 50 } }
 ```
 
-### `POST /api/snapcast/client/:id/name` — AUTH
+### `POST /api/snapcast/client/:id/name` — AUTH — **Zod**
 
 Renames a client (`Client.SetName`).
 
-Hand-read. Request body:
+Request body:
 
 ```json
 { "name": "<new-client-name>" }
@@ -867,11 +872,11 @@ Response (`result` is the inner RPC result):
 { "success": true, "result": { "id": "<client-id>", "name": "<new-client-name>" } }
 ```
 
-### `POST /api/snapcast/group/:id/name` — AUTH
+### `POST /api/snapcast/group/:id/name` — AUTH — **Zod**
 
 Renames a group (`Group.SetName`).
 
-Hand-read. Request body:
+Request body:
 
 ```json
 { "name": "<new-group-name>" }
@@ -882,6 +887,46 @@ Response (`result` is the inner RPC result):
 ```json
 { "success": true, "result": { "id": "<group-id>", "name": "<new-group-name>" } }
 ```
+
+### `POST /api/snapcast/client/:id/latency` — AUTH — **Zod**
+
+Sets how many milliseconds early a client plays, to make up for the delay of
+its own output (`Client.SetLatency`). Whole numbers from -10000 to 10000;
+snapserver lowers a value above its buffer and answers with what it kept.
+
+Request body:
+
+```json
+{ "latency": 120 }
+```
+
+Response:
+
+```json
+{ "success": true, "result": { "latency": 120 } }
+```
+
+### `POST /api/snapcast/client/:id/group` — AUTH — **Zod**
+
+Moves a client to another group, keeping the clients already there
+(`Group.SetClients`). `null` takes it out into a group of its own, which
+starts with the same stream.
+
+Request body:
+
+```json
+{ "group_id": "<group-id>" }
+```
+
+Response: `{ "success": true }`, with snapserver's `result` when something
+changed. Errors: `404` "Client not found" or "Group not found".
+
+### `DELETE /api/snapcast/client/:id` — AUTH
+
+Makes snapserver forget a disconnected client (`Server.DeleteClient`).
+
+Response: `{ "success": true, "result": { ... } }`. Errors: `404` "Client not
+found", `409` when the client is connected.
 
 ---
 
@@ -1961,10 +2006,14 @@ Hand-read. Request body:
 Response:
 
 ```json
-{ "success": true, "count": 1 }
+{ "success": true, "count": 1, "watchdogs": [ { "id": "<uuid>", "name": "<watchdog-name>", "ports": [ 4953 ], "enabled": true, "autoKillDuplicates": false } ] }
 ```
 
-Errors: `400` "Body must be an array of watchdogs".
+Every entry needs a `name` and valid `ports`; one without an `id` gets a new one.
+`watchdogs` in the response is the list as saved.
+
+Errors: `400` "Body must be an array of watchdogs", or the number of the entry
+that is not usable. Nothing is saved then.
 
 ### `POST /api/watchdog` — AUTH
 

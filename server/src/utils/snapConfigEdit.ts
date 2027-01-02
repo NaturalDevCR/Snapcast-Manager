@@ -1,3 +1,6 @@
+import { mentionsPath } from './pathRef';
+import { safeDecodeURIComponent } from './uri';
+
 /**
  * Surgical, comment-preserving edits to a snapserver.conf file.
  *
@@ -45,14 +48,19 @@ export function surgicallySetIniKey(content: string, section: string, key: strin
   return lines.join('\n');
 }
 
+/** The decoded `name=` parameter of a stream source URI, or ''. */
+function sourceName(uri: string): string {
+  const match = uri.match(/[?&]name=([^&]+)/);
+  return match ? safeDecodeURIComponent(match[1]!) : '';
+}
+
 /** Insert a `source = <uri>` line (with a name comment) into [stream], preserving the rest. */
 export function surgicallyAddStreamSource(content: string, uri: string): string {
   const lines = content.split('\n');
   const sourceLine = `source = ${uri}`;
   if (lines.some(l => l.trim() === sourceLine)) return content; // already present
 
-  const nameMatch = uri.match(/[?&]name=([^&]+)/);
-  const name = nameMatch ? decodeURIComponent(nameMatch[1]!) : '';
+  const name = sourceName(uri);
   const insertLines = name ? [`# ${name}`, sourceLine] : [sourceLine];
 
   let streamStart = -1;
@@ -80,16 +88,16 @@ export function surgicallyAddStreamSource(content: string, uri: string): string 
   return lines.join('\n');
 }
 
-/** Remove any `source = …` line whose value contains fifoPath (plus a paired name comment). */
+/** Remove any `source = …` line that reads from fifoPath (plus its own name comment). */
 export function surgicallyRemoveStreamSourcesByFifo(content: string, fifoPath: string): string {
   const lines = content.split('\n');
   const result: string[] = [];
   for (const line of lines) {
     const trimmed = line.trim();
     const isSource = trimmed.includes('=') && trimmed.slice(0, trimmed.indexOf('=')).trim() === 'source';
-    if (isSource && line.includes(fifoPath)) {
-      // Drop a preceding name-comment line (as emitted alongside sources).
-      if (result.length && result[result.length - 1]!.trim().startsWith('#')) {
+    if (isSource && mentionsPath(line, fifoPath)) {
+      // Drop the name comment written alongside the source, and no other.
+      if (result.length && result[result.length - 1]!.trim() === `# ${sourceName(trimmed)}`) {
         result.pop();
       }
       continue;

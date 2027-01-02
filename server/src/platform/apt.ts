@@ -137,7 +137,7 @@ export async function upgrade(packages: string[]): Promise<void> {
 
 export async function remove(packages: string[]): Promise<void> {
   assertValidPackageNames(packages);
-  await aptGet(['remove', '--purge', '-y', ...packages], needsSudo());
+  await aptGetNonInteractive(['remove', '--purge', '-y', ...packages], needsSudo(), { timeoutMs: INSTALL_TIMEOUT_MS });
 }
 
 /**

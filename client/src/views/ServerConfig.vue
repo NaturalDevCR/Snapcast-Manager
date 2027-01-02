@@ -86,9 +86,20 @@ const initializeEnabledState = () => {
   enabledProperties.value = enabled;
 };
 
+// False until the current file has been read. Saving before that would write an
+// empty config over it.
+const configLoaded = ref(false);
+
 const fetchBoth = async () => {
+  configStore.error = '';
   await configStore.fetchServerConfig();
   await configStore.fetchServerConfigParsed();
+  if (configStore.error) {
+    configLoaded.value = false;
+    uiStore.showToast(t('serverConfig.loadFailedToast', { message: configStore.error }), 'error');
+    return;
+  }
+  configLoaded.value = true;
   
   try {
     const [metaRes, sectionsRes, templatesRes] = await Promise.all([
@@ -211,7 +222,7 @@ const configTabs = computed(() => [
               </button>
           </div>
 
-          <Button v-if="activeTab === 'standard' || activeTab === 'expert'" :loading="configStore.loading" @click="handleSave">
+          <Button v-if="activeTab === 'standard' || activeTab === 'expert'" :loading="configStore.loading" :disabled="!configLoaded" @click="handleSave">
               <span v-if="!configStore.loading" class="material-symbols-outlined text-[18px]" aria-hidden="true">save</span>
               {{ t('serverConfig.saveConfiguration') }}
           </Button>

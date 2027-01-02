@@ -32,5 +32,18 @@
   "noSourceZonesHint": "Pick a source, or drag a cable onto one of these zones.",
   "unusedSources": "Sources not playing in any zone",
   "filterLabel": "Filter sources and zones",
-  "noMatches": "Nothing matches “{query}”."
+  "noMatches": "Nothing matches “{query}”.",
+  "unavailable": "Snapserver is not answering",
+  "unavailableHint": "Zones come back by themselves once the snapserver service is running.",
+  "adjustClient": "Adjust {name}",
+  "latency": "Latency (ms)",
+  "latencyValue": "{ms} ms",
+  "latencyHint": "Raise it if this speaker sounds behind the others, lower it if it sounds ahead. Snapserver limits it to its buffer.",
+  "zone": "Zone",
+  "zoneHint": "Speakers in the same zone share source, name and mute.",
+  "ownZone": "A zone of its own",
+  "forget": "Forget speaker",
+  "forgetHint": "Gone for good? Snapserver keeps disconnected speakers until you remove them.",
+  "forgetTitle": "Forget {name}?",
+  "forgetMessage": "Snapserver drops its name, volume, latency and zone. If it connects again, it starts as a new speaker."
 }

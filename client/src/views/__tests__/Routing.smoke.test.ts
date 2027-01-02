@@ -38,7 +38,7 @@ describe('Routing.vue', () => {
     const wrapper = await mountSmokeTest(Routing, '/routing');
     const snapcastStore = useSnapcastStore();
 
-    expect(wrapper.text()).toContain('No zones yet');
+    expect(wrapper.text()).toContain('Snapserver is not answering');
 
     // Simulate what useEventSource()'s applySnapcastUpdate() does on a
     // 'snapcast' SSE event: replace store.status wholesale with fresh data.
@@ -119,7 +119,7 @@ describe('Routing.vue', () => {
   it('lets a zone route audio via its accessible Source <Select>, calling the same snapcastStore.setGroupStream() the drag gesture uses', async () => {
     const wrapper = await mountSmokeTest(Routing, '/routing');
     const snapcastStore = useSnapcastStore();
-    const setGroupStreamSpy = vi.spyOn(snapcastStore, 'setGroupStream').mockResolvedValue(undefined);
+    const setGroupStreamSpy = vi.spyOn(snapcastStore, 'setGroupStream').mockResolvedValue(true);
 
     snapcastStore.status = {
       server: { version: '1.2.3' },
@@ -153,7 +153,7 @@ describe('Routing.vue', () => {
     const wrapper = await mountSmokeTest(Routing, '/routing');
     document.body.appendChild(wrapper.element); // hit testing skips detached zones
     const snapcastStore = useSnapcastStore();
-    const setGroupStreamSpy = vi.spyOn(snapcastStore, 'setGroupStream').mockResolvedValue(undefined);
+    const setGroupStreamSpy = vi.spyOn(snapcastStore, 'setGroupStream').mockResolvedValue(true);
 
     snapcastStore.status = {
       server: { version: '1.2.3' },
@@ -220,6 +220,24 @@ describe('Routing.vue', () => {
 
     expect(wrapper.text()).toContain('Kitchen');
     expect(wrapper.text()).not.toContain('Room 0');
+  });
+
+  it('opens the zone a speaker was moved to, even though its old row is gone by then', async () => {
+    const wrapper = await mountSmokeTest(Routing, '/routing');
+    const store = useSnapcastStore();
+    const speaker = (id: string) => ({ id, connected: true, host: { name: id, ip: '', mac: '', os: '' }, config: { name: id, volume: { percent: 50, muted: false } } });
+    const zone = (id: string, ...ids: string[]) => ({ id, name: id, stream_id: 'a', muted: false, clients: ids.map(speaker) });
+    const matrix = (...groups: ReturnType<typeof zone>[]) => ({ server: { version: '1' }, groups, streams: [{ id: 'a', status: 'idle', uri: { query: {}, scheme: 'pipe' } }] });
+    store.status = matrix(zone('Yard', 'patio'), zone('House', 'sala'));
+    vi.spyOn(store, 'moveClient').mockImplementation(async () => {
+      store.status = matrix(zone('House', 'sala', 'patio'));
+      await nextTick();
+      return true;
+    });
+    await nextTick();
+    await wrapper.get('[aria-label="Show speakers in Yard"]').trigger('click');
+    wrapper.findComponent({ name: 'SpeakerRow' }).vm.$emit('move', 'House');
+    await vi.waitFor(() => expect(wrapper.find('[aria-label="Hide speakers in House"]').exists()).toBe(true));
   });
 
   it('renders Spanish copy when locale is switched to "es"', async () => {

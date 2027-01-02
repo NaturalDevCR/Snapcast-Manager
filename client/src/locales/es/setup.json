@@ -4,7 +4,7 @@
   "usernameLabel": "Usuario",
   "usernamePlaceholder": "p. ej. admin",
   "passwordLabel": "Contraseña",
-  "passwordPlaceholder": "Al menos 8 caracteres",
+  "passwordPlaceholder": "Al menos 12 caracteres",
   "confirmLabel": "Confirmar",
   "confirmPlaceholder": "Repite la contraseña",
   "initializing": "Creando cuenta…",

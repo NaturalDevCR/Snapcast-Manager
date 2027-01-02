@@ -176,4 +176,17 @@ router.beforeEach(async (to, _from, next) => {
   }
 });
 
+// After an update the open tab still asks for the old version's files. Loading
+// the page again gets the new ones; once per path, in case that is not it.
+router.onError((error, to) => {
+  if (!/dynamically imported module|Importing a module script failed|preload CSS/i.test(String(error?.message))) return;
+  const key = 'reloaded-for';
+  if (sessionStorage.getItem(key) === to.fullPath) return;
+  sessionStorage.setItem(key, to.fullPath);
+  window.location.assign(to.fullPath);
+});
+router.afterEach((_to, _from, failure) => {
+  if (!failure) sessionStorage.removeItem('reloaded-for');
+});
+
 export default router

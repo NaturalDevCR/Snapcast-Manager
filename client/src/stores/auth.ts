@@ -18,6 +18,18 @@ export const useAuthStore = defineStore('auth', () => {
     return data;
   }
 
+  /** Changing the password ends every session and answers with a new one for this browser. */
+  async function changePassword(currentPassword: string, newPassword: string) {
+    const data = await fetchApi('/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword }),
+    });
+    if (data.token) {
+      token.value = data.token;
+      localStorage.setItem('token', data.token);
+    }
+  }
+
   function logout() {
     token.value = '';
     user.value = null;
@@ -26,5 +38,5 @@ export const useAuthStore = defineStore('auth', () => {
     window.location.href = '/login';
   }
 
-  return { token, user, login, logout };
+  return { token, user, login, changePassword, logout };
 });

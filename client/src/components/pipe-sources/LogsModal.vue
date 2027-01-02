@@ -19,9 +19,11 @@
 // Self-sufficient otherwise: talks to `store` (the pipe-sources Pinia
 // store) directly to fetch logs, no prop-drilling needed for that part.
 import { ref } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { Dialog, DialogPanel, TransitionChild, TransitionRoot } from '@headlessui/vue';
 import { usePipeSourcesStore, type PipeSource } from '../../stores/pipeSources';
 
+const { t } = useI18n({ useScope: 'global' });
 const store = usePipeSourcesStore();
 
 const showLogs = ref(false);
@@ -75,15 +77,15 @@ defineExpose({ open });
             <div class="flex items-center justify-between px-5 py-4 border-b border-line">
               <h3 class="text-sm font-semibold text-text-main">
                 <span class="material-symbols-outlined text-[1rem] mr-1 align-middle">terminal</span>
-                Logs — {{ logsTitle }}
+                {{ t('pipeSources.logsTitle', { name: logsTitle }) }}
               </h3>
-              <button @click="showLogs = false" class="text-text-muted hover:text-text-main transition min-w-[40px] min-h-[40px] flex items-center justify-center" aria-label="Close logs">
+              <button @click="showLogs = false" class="text-text-muted hover:text-text-main transition min-w-[40px] min-h-[40px] flex items-center justify-center" :aria-label="t('pipeSources.logsClose')">
                 <span class="material-symbols-outlined text-[1.2rem]">close</span>
               </button>
             </div>
             <div class="flex-1 overflow-y-auto p-4">
-              <div v-if="loadingLogs" class="text-text-muted text-sm text-center py-8">Loading logs…</div>
-              <pre v-else class="text-xs text-text-main font-mono whitespace-pre-wrap leading-5">{{ logsContent || 'No log output.' }}</pre>
+              <div v-if="loadingLogs" class="text-text-muted text-sm text-center py-8">{{ t('pipeSources.logsLoading') }}</div>
+              <pre v-else class="text-xs text-text-main font-mono whitespace-pre-wrap leading-5">{{ logsContent || t('pipeSources.logsEmpty') }}</pre>
             </div>
           </DialogPanel>
         </TransitionChild>

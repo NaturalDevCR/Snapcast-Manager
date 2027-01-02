@@ -7,6 +7,7 @@ import { createPinia, setActivePinia } from 'pinia';
 import { nextTick } from 'vue';
 import ConfigEditorModal from '../ConfigEditorModal.vue';
 import { usePipeSourcesStore, type PipeSource } from '../../../stores/pipeSources';
+import { createTestI18n } from '../../../test/mountView';
 
 // @headlessui/vue's Dialog teleports its rendered markup into a real
 // `document.body` node, outside the mounted wrapper's own DOM subtree.
@@ -42,7 +43,7 @@ describe('ConfigEditorModal.vue', () => {
     const pinia = createPinia();
     setActivePinia(pinia);
 
-    mount(ConfigEditorModal, { global: { plugins: [pinia] } });
+    mount(ConfigEditorModal, { global: { plugins: [pinia, createTestI18n()] } });
 
     expect(document.body.textContent).not.toContain('Systemd Service File');
   });
@@ -55,7 +56,7 @@ describe('ConfigEditorModal.vue', () => {
     let resolveConfig!: (value: { content: string; filePath: string }) => void;
     store.getConfig = vi.fn(() => new Promise<{ content: string; filePath: string }>((resolve) => { resolveConfig = resolve; }));
 
-    const wrapper = mount(ConfigEditorModal, { global: { plugins: [pinia] }, attachTo: document.body });
+    const wrapper = mount(ConfigEditorModal, { global: { plugins: [pinia, createTestI18n()] }, attachTo: document.body });
 
     (wrapper.vm as any).open(samplePipe);
     await nextTick();
@@ -83,7 +84,7 @@ describe('ConfigEditorModal.vue', () => {
     const store = usePipeSourcesStore();
     store.getConfig = vi.fn().mockResolvedValue({ content: 'audio_output {}', filePath: '/etc/mpd.conf' });
 
-    const wrapper = mount(ConfigEditorModal, { global: { plugins: [pinia] }, attachTo: document.body });
+    const wrapper = mount(ConfigEditorModal, { global: { plugins: [pinia, createTestI18n()] }, attachTo: document.body });
     (wrapper.vm as any).open({ ...samplePipe, type: 'mpd', name: 'Living Room' });
     await nextTick();
     await nextTick();
@@ -100,7 +101,7 @@ describe('ConfigEditorModal.vue', () => {
     const uiStore = (await import('../../../stores/ui')).useUIStore();
     const toastSpy = vi.spyOn(uiStore, 'showToast');
 
-    const wrapper = mount(ConfigEditorModal, { global: { plugins: [pinia] }, attachTo: document.body });
+    const wrapper = mount(ConfigEditorModal, { global: { plugins: [pinia, createTestI18n()] }, attachTo: document.body });
     (wrapper.vm as any).open(samplePipe);
     await nextTick();
     await nextTick();
@@ -123,7 +124,7 @@ describe('ConfigEditorModal.vue', () => {
     store.setConfig = vi.fn().mockResolvedValue(undefined);
     store.fetchPipes = vi.fn().mockResolvedValue(undefined);
 
-    const wrapper = mount(ConfigEditorModal, { global: { plugins: [pinia] }, attachTo: document.body });
+    const wrapper = mount(ConfigEditorModal, { global: { plugins: [pinia, createTestI18n()] }, attachTo: document.body });
     (wrapper.vm as any).open(samplePipe);
     await nextTick();
     await nextTick();
@@ -160,7 +161,7 @@ describe('ConfigEditorModal.vue', () => {
     const uiStore = (await import('../../../stores/ui')).useUIStore();
     const toastSpy = vi.spyOn(uiStore, 'showToast');
 
-    const wrapper = mount(ConfigEditorModal, { global: { plugins: [pinia] }, attachTo: document.body });
+    const wrapper = mount(ConfigEditorModal, { global: { plugins: [pinia, createTestI18n()] }, attachTo: document.body });
     (wrapper.vm as any).open(samplePipe);
     await nextTick();
     await nextTick();
@@ -189,7 +190,7 @@ describe('ConfigEditorModal.vue', () => {
     const store = usePipeSourcesStore();
     store.getConfig = vi.fn().mockResolvedValue({ content: 'x', filePath: '/etc/x' });
 
-    const wrapper = mount(ConfigEditorModal, { global: { plugins: [pinia] } });
+    const wrapper = mount(ConfigEditorModal, { global: { plugins: [pinia, createTestI18n()] } });
     (wrapper.vm as any).open(samplePipe);
     await nextTick();
     await nextTick();

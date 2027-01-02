@@ -109,7 +109,7 @@ async function handlePipeSaved() {
 async function handleZoneAssignment(streamId: string | number) {
   const group = firstGroupWithClient.value;
   if (!group) return;
-  await snapcastStore.setGroupStream(group.id, String(streamId));
+  if (!(await snapcastStore.setGroupStream(group.id, String(streamId)))) return;
   await advanceTo(3);
   router.push('/');
 }
