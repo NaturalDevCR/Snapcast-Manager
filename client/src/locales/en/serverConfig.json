@@ -20,5 +20,6 @@
   "resetError": "Failed to reset",
   "title": "Server config",
   "subtitle": "Edit snapserver.conf with a visual editor or as raw INI. Saved changes apply after a restart.",
-  "usingDefault": "Default"
+  "usingDefault": "Default",
+  "loadFailedToast": "Could not read the current configuration, so saving is off: {message}"
 }

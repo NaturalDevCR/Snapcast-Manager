@@ -29,23 +29,25 @@ let refreshInterval: number | null = null;
 
 const fetchLogs = async () => {
   loadError.value = false;
+  const service = activeService.value;
+  // Lines of the service that was open before must not land under this one.
+  const isCurrent = () => activeService.value === service;
   try {
     // Every instance button uses the `snapclient-<id>` key, and ids are
     // randomUUID() since Task 8 (older rows keep `inst-<timestamp>`). No
     // fixed service is named `snapclient-*`, so the prefix alone marks an
     // instance; checking for `snapclient-inst-` sent UUID instances to
     // /system/logs, which rejects them.
-    if (activeService.value.startsWith(INSTANCE_KEY_PREFIX)) {
-      const id = activeService.value.slice(INSTANCE_KEY_PREFIX.length);
-      logs.value = (await instanceStore.fetchInstanceLogs(id)) ?? '';
-    } else {
-      logs.value = (await systemStore.getLogs(activeService.value as ServerService)) ?? '';
-    }
+    const lines = service.startsWith(INSTANCE_KEY_PREFIX)
+      ? await instanceStore.fetchInstanceLogs(service.slice(INSTANCE_KEY_PREFIX.length))
+      : await systemStore.getLogs(service as ServerService);
+    if (isCurrent()) logs.value = lines ?? '';
   } catch (err: any) {
+    if (!isCurrent()) return;
     loadError.value = true;
     uiStore.showToast(t('logs.fetchFailed'), 'error');
   } finally {
-    loading.value = false;
+    if (isCurrent()) loading.value = false;
   }
 };
 
@@ -61,6 +63,9 @@ const switchService = (service: string) => {
 const isClientInstall = computed(() => systemStore.snapcastMode === 'client');
 
 onMounted(async () => {
+  refreshInterval = window.setInterval(() => {
+    if (autoRefresh.value) fetchLogs();
+  }, 5000);
   // Cached after the router guard's first call; needed here so the default
   // tab below is right before the first fetch.
   await systemStore.ensureMode();
@@ -74,9 +79,6 @@ onMounted(async () => {
     activeService.value = 'snapclient-' + instanceStore.instances[0].id;
   }
   fetchLogs();
-  refreshInterval = window.setInterval(() => {
-    if (autoRefresh.value) fetchLogs();
-  }, 5000);
 });
 
 onUnmounted(() => {
