@@ -29,7 +29,7 @@ route audio sources to output zones, and back up/restore your setup.
 
 ## ✨ Features
 
-- 🕸️ **Interactive Audio Matrix**: A drag-and-drop interface to route Virtual Sources to Output Zones with real-time visual "cable" animations, kept live via server-sent events.
+- 🕸️ **Interactive Audio Matrix**: A drag-and-drop interface to route Virtual Sources to Output Zones with real-time visual "cable" animations, kept live via server-sent events. Each speaker also has its own latency, can move to another zone or out into its own, and can be forgotten once it is gone.
 - 🔊 **Full Snapclient Management**: Install and run multiple `snapclient` instances on the same machine, each tied to a specific ALSA audio output.
 - 🎚️ **Per-Output DSP (CamillaDSP)**: Install [CamillaDSP](https://github.com/HEnquist/camilladsp) from the UI and turn on room EQ for any snapclient output: a draggable frequency-response curve, parametric bands, REW / Equalizer APO filter import, mono or channel swap, per-channel trim, delay and polarity, Linkwitz-Riley crossovers for subs and satellites, preamp and limiter, shareable presets, and live level meters and volume. The added latency is passed to snapclient so DSP outputs stay in sync with the rest.
 - 🎙️ **[Room calibration](docs/room-calibration.md)** uses a browser microphone over HTTPS or localhost. Map speakers and listening positions in 2D or 3D, measure multiple outputs, align subwoofers across two Managers on the same Snapserver, review EQ cuts and compare fresh measurements after saving.
