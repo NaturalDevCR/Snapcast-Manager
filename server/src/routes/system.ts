@@ -396,10 +396,6 @@ export function buildExportTargets(opts: {
 }
 
 router.get('/export', authenticateToken, (req: Request, res: Response) => {
-    const backupName = `snapcast-backup-${Date.now()}.tar.gz`;
-    res.setHeader('Content-disposition', `attachment; filename="${backupName}"`);
-    res.setHeader('Content-type', 'application/gzip');
-
     const targets = buildExportTargets({
         dataDirExists: fs.existsSync('/opt/snapcast-manager/data'),
         confFileExists: fs.existsSync('/etc/snapserver.conf'),
@@ -410,9 +406,15 @@ router.get('/export', authenticateToken, (req: Request, res: Response) => {
         return res.status(404).json({ error: 'No backup data found.' });
     }
 
+    const backupName = `snapcast-backup-${Date.now()}.tar.gz`;
+    res.setHeader('Content-disposition', `attachment; filename="${backupName}"`);
+    res.setHeader('Content-type', 'application/gzip');
+
     const tarProcess = spawn('tar', ['-czf', '-', ...targets]);
 
     tarProcess.stdout.pipe(res);
+    // A cancelled download leaves nobody reading the pipe, and tar would wait forever.
+    res.on('close', () => tarProcess.kill());
 
     tarProcess.stderr.on('data', (data) => {
         console.error(`Tar stderr: ${data}`);

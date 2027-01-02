@@ -27,6 +27,11 @@ import type { SseEvent, ServiceStatusEntry } from '@shared/events';
 /** Services polled for status -- mirrors services/system.ts's getDashboardMetrics() service list. */
 const DEFAULT_MONITORED_SERVICES = ['snapserver', 'snapclient', 'shairport-sync', 'mpd', 'mympd'] as const;
 const DEFAULT_POLL_INTERVAL_MS = 5000;
+/**
+ * A quiet stream looks idle to the server's own 2-minute socket timeout and
+ * to a reverse proxy's 60 s one, so both used to drop it over and over.
+ */
+const DEFAULT_HEARTBEAT_INTERVAL_MS = 25_000;
 
 export interface EventsRouterDeps {
   /** Emits 'update' with the new SnapcastGetStatusResult (or null) whenever the cache changes. */
@@ -38,6 +43,7 @@ export interface EventsRouterDeps {
   activeState: (unit: string) => Promise<string>;
   services: readonly string[];
   pollIntervalMs: number;
+  heartbeatIntervalMs: number;
 }
 
 const defaultDeps: EventsRouterDeps = {
@@ -48,6 +54,7 @@ const defaultDeps: EventsRouterDeps = {
   activeState,
   services: DEFAULT_MONITORED_SERVICES,
   pollIntervalMs: DEFAULT_POLL_INTERVAL_MS,
+  heartbeatIntervalMs: DEFAULT_HEARTBEAT_INTERVAL_MS,
 };
 
 function writeSseEvent(res: Response, event: SseEvent): void {
@@ -135,7 +142,10 @@ export function createEventsRouter(deps: Partial<EventsRouterDeps> = {}): Events
 
     // ---- service-status: polled here, emitted only when something changed ----
     let lastServiceStatuses: ServiceStatusEntry[] | null = null;
+    let polling = false;
     const pollServiceStatuses = async () => {
+      if (polling) return; // a slow systemctl must not pile up calls
+      polling = true;
       try {
         const results = await Promise.all(
           d.services.map(async (service) => ({ service, status: await d.activeState(`${service}.service`) })),
@@ -146,16 +156,24 @@ export function createEventsRouter(deps: Partial<EventsRouterDeps> = {}): Events
         }
       } catch (err: any) {
         console.error('[events] service-status poll failed:', err?.message ?? err);
+      } finally {
+        polling = false;
       }
     };
     void pollServiceStatuses(); // fire immediately so the client gets a baseline without waiting a full interval
     const serviceInterval = setInterval(pollServiceStatuses, d.pollIntervalMs);
+
+    // A comment line: EventSource ignores it.
+    const heartbeat = setInterval(() => {
+      if (!res.writableEnded && !res.destroyed) res.write(': keep-alive\n\n');
+    }, d.heartbeatIntervalMs);
 
     let cleanedUp = false;
     const cleanup = () => {
       if (cleanedUp) return;
       cleanedUp = true;
       clearInterval(serviceInterval);
+      clearInterval(heartbeat);
       d.snapcastEvents.off('update', onSnapcastUpdate);
       d.jobEventsEmitter.off('update', onJobUpdate);
       activeConnections.delete(res);

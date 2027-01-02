@@ -46,12 +46,8 @@ router.post('/crontab', async (req: Request, res: Response) => {
     if (typeof content !== 'string') {
       return res.status(400).json({ error: 'content must be a string' });
     }
-    const tmpFile = `/tmp/snapmanager-crontab-${Date.now()}.tmp`;
-    fs.writeFileSync(tmpFile, content.endsWith('\n') ? content : content + '\n');
-    // Shell-free: the temp file PATH is passed as a single argv element to
-    // `crontab`, never interpolated into a shell command string.
-    await run('crontab', [tmpFile]);
-    fs.unlinkSync(tmpFile);
+    // `-` reads the table from stdin, so its content never sits in /tmp.
+    await run('crontab', ['-'], { input: content.endsWith('\n') ? content : content + '\n' });
     res.json({ message: 'Crontab saved successfully' });
   } catch (error: any) {
     res.status(500).json({ error: error.message });

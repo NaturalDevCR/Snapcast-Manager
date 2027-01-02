@@ -465,6 +465,8 @@ export class DiagnosticsService {
     const findings: DiagnosticFinding[] = [];
     for (const { section, label, port } of ports) {
       if (!Number.isInteger(port) || port < 1 || port > 65535) continue;
+      // `enabled = false` turns the listener off, so nobody on the port is right.
+      if (config[section]?.enabled === false) continue;
 
       const listeners = await this.getPortListeners(port);
       if (listeners === null) {

@@ -43,7 +43,7 @@ router.get('/server/parsed', async (req: Request, res: Response) => {
 
 router.post('/server/parsed', async (req: Request, res: Response) => {
     const { config } = req.body;
-    if (typeof config !== 'object') {
+    if (typeof config !== 'object' || config === null || Array.isArray(config)) {
         return res.status(400).json({ error: 'Config must be an object' });
     }
     try {
@@ -55,8 +55,10 @@ router.post('/server/parsed', async (req: Request, res: Response) => {
 });
 
 router.post('/save', authenticateToken, async (req: Request, res: Response) => {
+  const { config } = req.body;
+  if (typeof config !== 'string') return res.status(400).json({ error: 'Config must be a string' });
   try {
-    await configService.writeServerConfig(req.body.config);
+    await configService.writeServerConfig(config);
     res.json({ message: 'Configuration saved successfully' });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
@@ -76,7 +78,7 @@ router.get('/segments', authenticateToken, async (req: Request, res: Response) =
 router.post('/segments', authenticateToken, async (req: Request, res: Response) => {
   try {
     const { name, content } = req.body;
-    if (!name || content === undefined) {
+    if (typeof name !== 'string' || !name || typeof content !== 'string') {
       return res.status(400).json({ error: 'Name and content are required' });
     }
     await configService.saveSegment(name, content);

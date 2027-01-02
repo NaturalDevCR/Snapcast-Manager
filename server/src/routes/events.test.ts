@@ -586,3 +586,26 @@ test('two concurrent SSE clients get independent listeners; disconnecting one le
     await new Promise((r) => s.close(r));
   }
 });
+
+test('a quiet stream sends keep-alive comments', async () => {
+  const eventsApp = express();
+  eventsApp.use('/api/events', createEventsRouter({ pollIntervalMs: 60_000, heartbeatIntervalMs: 20, services: [] }));
+  const s = eventsApp.listen(0, '127.0.0.1');
+  await new Promise((r) => s.once('listening', r));
+  try {
+    const res = await fetch(`http://127.0.0.1:${(s.address() as any).port}/api/events`, {
+      headers: { Authorization: `Bearer ${authToken}` },
+    });
+    const reader = res.body!.getReader();
+    let text = '';
+    while (!text.includes(': keep-alive\n\n')) {
+      const { value, done } = await reader.read();
+      assert.equal(done, false);
+      text += new TextDecoder().decode(value);
+    }
+    await reader.cancel();
+  } finally {
+    s.closeAllConnections();
+    await new Promise((r) => s.close(r));
+  }
+});
