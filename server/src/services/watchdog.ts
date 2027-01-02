@@ -30,6 +30,34 @@ export interface SocketStat {
   txBytes?: number;
 }
 
+const SOCKET_LINE_RE = /^([A-Z][A-Z0-9-]+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\S+)/;
+const REPORTED_STATES = new Set(['ESTAB', 'LISTEN', 'TIME-WAIT']);
+
+/**
+ * Splits `ss`'s and `lsof`'s address column. The port follows the LAST
+ * colon, since IPv6 addresses have their own. A v4-mapped address
+ * (`[::ffff:192.168.1.5]`, how snapserver sees IPv4 clients) is returned as
+ * plain IPv4, and a `%iface` zone is dropped; `ss -K dst` matches both forms.
+ */
+function splitAddress(text: string): { address: string; port: number } {
+  const at = text.lastIndexOf(':');
+  const address = text.slice(0, at).replace(/%[^\]]*/, '').replace(/^\[::ffff:([\d.]+)\]$/i, '$1');
+  return { address, port: parseInt(text.slice(at + 1), 10) };
+}
+
+/**
+ * Drops the client end of connections made from this same machine. `ss`
+ * lists both ends, so one local player looked like two connections, and
+ * "last connection wins" then closed the only one.
+ */
+function withoutMirrors(stats: SocketStat[], ports: number[]): SocketStat[] {
+  const end = (address: string, port: number) => `${address}|${port}`;
+  const pairs = new Set(stats.map(s => `${end(s.localAddress, s.localPort)}>${end(s.peerAddress, s.peerPort)}`));
+  return stats.filter(
+    s => ports.includes(s.localPort) || !pairs.has(`${end(s.peerAddress, s.peerPort)}>${end(s.localAddress, s.localPort)}`),
+  );
+}
+
 export class WatchdogService {
   private configPath = WATCHDOGS_CONFIG_PATH;
   private previousStats: Map<string, SocketStat[]> = new Map();
@@ -238,56 +266,40 @@ export class WatchdogService {
         }
       }
     }
-    return portStats;
+    return withoutMirrors(portStats, ports);
   }
 
   private parseSocketStats(output: string): SocketStat[] {
     const stats: SocketStat[] = [];
-    const lines = output.split('\n');
-    let currentSocket: Partial<SocketStat> | null = null;
+    let current: SocketStat | null = null;
 
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-
-      // Header check
-      if (trimmed.startsWith('State')) continue;
-
-      // Main line usually looks like:
-      // State      Recv-Q Send-Q Local Address:Port               Peer Address:Port
-      // ESTAB      0      0      127.0.0.1:4953                   127.0.0.1:51111
-      const parts = trimmed.split(/\s+/);
-      if (parts.length >= 5 && (parts[0] === 'ESTAB' || parts[0] === 'LISTEN' || parts[0] === 'TIME-WAIT')) {
-         
-         if (currentSocket && currentSocket.localAddress) {
-            stats.push(currentSocket as SocketStat);
-         }
-
-         const local = parts[3].split(':');
-         const peer = parts[4].split(':');
-         
-         currentSocket = {
-            state: parts[0],
-            recvQ: parseInt(parts[1], 10),
-            sendQ: parseInt(parts[2], 10),
-            localAddress: local[0],
-            localPort: parseInt(local[1], 10),
-            peerAddress: peer[0],
-            peerPort: parseInt(peer[1], 10)
-         };
-         
-      } else if (currentSocket && trimmed.includes('rx_bytes:')) {
-         // Parse internal stats line: e.g., "bbr wscale:7,7 rto:204 rtt:4/1 ato:40 mss:1448 pmtu:1500 rcvmss:1448 advmss:1448 cwnd:10 ssthresh:10 bytes_acked:17 segs_out:3 segs_in:3 data_segs_out:1 data_segs_in:1 rx_bytes:17 send 28.96Mbps rcv_rtt:4 rcv_space:14400 rcv_ssthresh:64000 minrtt:4"
-         const rxMatch = trimmed.match(/rx_bytes:(\d+)/);
-         const txMatch = trimmed.match(/bytes_acked:(\d+)/) || trimmed.match(/tx_bytes:(\d+)/); // bytes_acked is often tx_bytes equivalent in ss stats
-
-         if (rxMatch) currentSocket.rxBytes = parseInt(rxMatch[1], 10);
-         if (txMatch) currentSocket.txBytes = parseInt(txMatch[1], 10);
+    for (const line of output.split('\n')) {
+      // ESTAB 0 0 127.0.0.1:4953 127.0.0.1:51111
+      const socket = SOCKET_LINE_RE.exec(line.trim());
+      if (socket) {
+        const [, state, recvQ, sendQ, localText, peerText] = socket;
+        // The info line after a state we do not report is not the previous socket's.
+        current = null;
+        if (!REPORTED_STATES.has(state)) continue;
+        const local = splitAddress(localText);
+        const peer = splitAddress(peerText);
+        current = {
+          state,
+          recvQ: parseInt(recvQ, 10),
+          sendQ: parseInt(sendQ, 10),
+          localAddress: local.address,
+          localPort: local.port,
+          peerAddress: peer.address,
+          peerPort: peer.port,
+        };
+        stats.push(current);
+      } else if (current) {
+        // `ss -i` leaves out a counter that is still zero.
+        const received = /\bbytes_received:(\d+)/.exec(line);
+        const sent = /\bbytes_sent:(\d+)/.exec(line) ?? /\bbytes_acked:(\d+)/.exec(line);
+        if (received) current.rxBytes = parseInt(received[1], 10);
+        if (sent) current.txBytes = parseInt(sent[1], 10);
       }
-    }
-
-    if (currentSocket && currentSocket.localAddress) {
-      stats.push(currentSocket as SocketStat);
     }
 
     return stats;
@@ -318,24 +330,24 @@ export class WatchdogService {
 
         if (nameField.includes('->')) {
            const [local, peer] = nameField.split('->');
-           const [localIp, localP] = local.split(':');
-           const [peerIp, peerP] = peer.split(':');
+           const localEnd = splitAddress(local);
+           const peerEnd = splitAddress(peer);
 
            stats.push({
               state: state,
-              localAddress: localIp,
-              localPort: parseInt(localP, 10),
-              peerAddress: peerIp,
-              peerPort: parseInt(peerP, 10),
+              localAddress: localEnd.address,
+              localPort: localEnd.port,
+              peerAddress: peerEnd.address,
+              peerPort: peerEnd.port,
               recvQ: 0,
               sendQ: 0
            });
         } else if (nameField.includes(':')) {
-           const [ip, p] = nameField.split(':');
+           const { address, port: listenPort } = splitAddress(nameField);
            stats.push({
               state: 'LISTEN',
-              localAddress: ip,
-              localPort: parseInt(p, 10),
+              localAddress: address,
+              localPort: listenPort,
               peerAddress: '*',
               peerPort: 0,
               recvQ: 0,

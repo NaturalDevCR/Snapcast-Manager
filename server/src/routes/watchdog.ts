@@ -1,5 +1,6 @@
+import { randomUUID } from 'crypto';
 import { Router } from 'express';
-import { WatchdogService } from '../services/watchdog';
+import { WatchdogService, type Watchdog } from '../services/watchdog';
 import { configService } from '../services/config';
 import { authenticateToken } from '../auth';
 
@@ -18,6 +19,22 @@ function sanitizePorts(ports: unknown): number[] | null {
   const parsed = ports.map(p => Number(p));
   if (parsed.some(p => !Number.isInteger(p) || p < 1 || p > 65535)) return null;
   return parsed;
+}
+
+/** One entry of the expert editor's JSON, or null when it is not a usable watchdog. */
+function parseWatchdog(raw: unknown): Watchdog | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const { id, name, port, ports, description, enabled, autoKillDuplicates } = raw as Record<string, unknown>;
+  const validPorts = sanitizePorts(ports ?? [port]);
+  if (typeof name !== 'string' || !name.trim() || !validPorts) return null;
+  return {
+    id: typeof id === 'string' && id ? id : randomUUID(),
+    name,
+    ports: validPorts,
+    ...(typeof description === 'string' && { description }),
+    enabled: enabled !== false,
+    autoKillDuplicates: autoKillDuplicates === true,
+  };
 }
 
 // GET /api/watchdog/sources - List detected TCP sources from config
@@ -47,8 +64,17 @@ router.put('/bulk', async (req, res) => {
       res.status(400).json({ error: 'Body must be an array of watchdogs' });
       return;
     }
-    await watchdogService.save(req.body);
-    res.json({ success: true, count: req.body.length });
+    const watchdogs: Watchdog[] = [];
+    for (const [index, raw] of req.body.entries()) {
+      const watchdog = parseWatchdog(raw);
+      if (!watchdog || watchdogs.some(w => w.id === watchdog.id)) {
+        res.status(400).json({ error: `Entry ${index + 1} needs a name, ports between 1 and 65535, and its own id` });
+        return;
+      }
+      watchdogs.push(watchdog);
+    }
+    await watchdogService.save(watchdogs);
+    res.json({ success: true, count: watchdogs.length, watchdogs });
   } catch (error) {
     res.status(500).json({ error: 'Failed to bulk save watchdogs' });
   }
@@ -76,15 +102,26 @@ router.post('/', async (req, res) => {
 router.put('/:id', async (req, res) => {
   try {
     const { id } = req.params;
-    if (req.body.ports !== undefined) {
-      const validPorts = sanitizePorts(req.body.ports);
+    const { name, ports, description, enabled, autoKillDuplicates } = req.body;
+    if (name !== undefined && (typeof name !== 'string' || !name.trim())) {
+      res.status(400).json({ error: 'Name must be a non-empty text' });
+      return;
+    }
+    const changes: Partial<Watchdog> = {
+      ...(name !== undefined && { name }),
+      ...(description !== undefined && { description }),
+      ...(enabled !== undefined && { enabled: enabled === true }),
+      ...(autoKillDuplicates !== undefined && { autoKillDuplicates: autoKillDuplicates === true }),
+    };
+    if (ports !== undefined) {
+      const validPorts = sanitizePorts(ports);
       if (!validPorts) {
         res.status(400).json({ error: 'Ports must be an array of integers between 1 and 65535' });
         return;
       }
-      req.body.ports = validPorts;
+      changes.ports = validPorts;
     }
-    const watchdog = await watchdogService.updateWatchdog(id, req.body);
+    const watchdog = await watchdogService.updateWatchdog(id, changes);
     if (!watchdog) {
       res.status(404).json({ error: 'Watchdog not found' });
       return;
