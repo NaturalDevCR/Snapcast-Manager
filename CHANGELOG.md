@@ -8,6 +8,29 @@ each `release.yml` run (see .github/workflows/release.yml) -- do not hand
 edit entries below; amend the source commit message instead and
 regenerate.
 
+## [0.12.0] - 2027-01-02
+
+### 🚀 Features
+
+- *(routing)* Set speaker latency, move speakers between zones and forget old ones
+
+### 🐛 Bug Fixes
+
+- *(pipe-sources)* Keep imported sources playing and undo failed changes
+- *(snapclient)* Validate zone edits and recognise DSP outputs as playing
+- *(backup)* Finish large backups and keep the newest ones
+- *(watchdog)* Read IPv6 clients and never cut the only local connection
+- *(auth)* Show login errors and stay signed in after a password change
+- *(ui)* Never save over a file that failed to load
+- *(server)* Keep live updates connected and answer bad requests with 4xx
+
+### 📚 Documentation
+
+- Describe the new speaker endpoints and changed errors
+
+### ⚙️ Miscellaneous Tasks
+
+- Sync root lockfile version to v0.12.0
 ## [0.11.3] - 2026-12-27
 
 ### 🚀 Features
